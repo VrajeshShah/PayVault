@@ -42,7 +42,7 @@ contracts:
   proto_dir: "api/proto/"
   events_dir: "api/events/"
   events_compatibility_mode: "backward"
-  migrations: "db/migrations/"
+  migrations: ""
 risk_triggers:
   tier2_paths:
     - "internal/auth/**"
