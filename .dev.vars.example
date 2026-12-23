@@ -1,0 +1,10 @@
+# Local development Worker secrets for Wrangler (`cp .dev.vars.example .dev.vars`).
+# Never commit .dev.vars with real values.
+
+# Milestone 7: base64-encoded 32-byte random key for AES-256-GCM
+# DATA_ENCRYPTION_KEY=
+
+# Milestone 9: Google OAuth 2.0 (OIDC) single-owner allowlist
+# GOOGLE_CLIENT_ID=
+# GOOGLE_CLIENT_SECRET=
+# ALLOWED_EMAIL=

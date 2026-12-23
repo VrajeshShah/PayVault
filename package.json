@@ -1,0 +1,24 @@
+{
+  "name": "payvault",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "cf-typegen": "wrangler types",
+    "check": "tsc --noEmit && npm --prefix frontend run check",
+    "test": "vitest run --exclude 'frontend/**' && npm --prefix frontend run test",
+    "build": "npm --prefix frontend run build",
+    "deploy:dry-run": "wrangler deploy --dry-run"
+  },
+  "dependencies": {
+    "hono": "^4.7.10",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250501.0",
+    "typescript": "^5.8.3",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.14.0"
+  }
+}

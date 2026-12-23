@@ -1,36 +1,23 @@
-# Binaries for programs and plugins
-*.exe
-*.exe~
-*.dll
-*.so
-*.dylib
-bin/
+# Dependencies & build outputs
+node_modules/
+frontend/node_modules/
+frontend/dist/
+.wrangler/
 
-# Test binary, built with `go test -c`
-*.test
+# Local secrets & databases
+.env
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+*.db
+*.db-wal
+*.db-shm
+*.sqlite*
 
-# Code coverage profiles and other test artifacts
+# Coverage & test artifacts
 *.out
 coverage.html
 coverage.txt
 coverage.xml
 *.coverprofile
 profile.cov
-
-# Go workspace file
-go.work
-go.work.sum
-
-# env file
-.env
-
-# Local SQLite database files
-*.db
-*.db-wal
-*.db-shm
-*.sqlite*
-
-# Frontend dependencies and build artifacts (keep .gitkeep for go:embed)
-frontend/node_modules/
-frontend/dist/*
-!frontend/dist/.gitkeep

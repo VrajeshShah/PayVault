@@ -3,8 +3,8 @@ stack: go
 owners: ["@platform-team"]
 # gate_image: ""  # optional @sha256 pin for --ci; omitted uses ghcr.io/vrajeshshah/rtam-gates:<rtam version>
 service:
-    type: library
-    exposed_surfaces: ["none"]
+    type: http-api
+    exposed_surfaces: ["http"]
 allowed_paths:
     - "**"
 protected_paths:
@@ -15,7 +15,7 @@ infra_paths:
     - "infra/**/*.tf"
     - "deploy/k8s/**/*.yaml"
 manifest:
-    excluded_build_dirs: ["bin", "dist", ".gocache", "frontend/.svelte-kit", "frontend/build", "frontend/dist", "frontend/node_modules"]
+    excluded_build_dirs: ["bin", "dist", ".gocache", "frontend/.svelte-kit", "frontend/build", "frontend/dist", "frontend/node_modules", "node_modules"]
 anti_cheat:
     extra_suppression_patterns: []
 quality:

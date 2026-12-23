@@ -1,0 +1,406 @@
+import { readFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import { app } from './index';
+import type { Bindings } from './env';
+import type { AppInfo, Client, ClientPage, Service, ServicePage } from '../shared/types';
+
+function loadMigration(name: string): string {
+  return readFileSync(fileURLToPath(new URL(`../migrations/${name}`, import.meta.url)), 'utf8');
+}
+
+interface MockD1 extends D1Database {
+  queryCount: number;
+  resetQueryCount: () => void;
+}
+
+function createMemoryD1(applyMigrations = true): MockD1 {
+  const raw = new DatabaseSync(':memory:');
+  raw.exec('PRAGMA foreign_keys = ON;');
+  raw.exec(`
+    CREATE TABLE IF NOT EXISTS d1_migrations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT UNIQUE,
+      applied_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+  if (applyMigrations) {
+    for (const file of ['0001_initial_schema.sql', '0002_clients_and_services.sql']) {
+      raw.exec(loadMigration(file));
+      raw.prepare('INSERT INTO d1_migrations (name) VALUES (?)').run(file);
+    }
+  }
+
+  let queryCount = 0;
+
+  const makeStatement = (sql: string, bound: unknown[] = []): D1PreparedStatement => {
+    const stmt = {
+      bind(...values: unknown[]) {
+        return makeStatement(sql, values);
+      },
+      async first<T = Record<string, unknown>>(): Promise<T | null> {
+        queryCount += 1;
+        const row = raw.prepare(sql).get(...(bound as never[]));
+        return (row ?? null) as T | null;
+      },
+      async all<T = Record<string, unknown>>(): Promise<D1Result<T>> {
+        queryCount += 1;
+        const rows = raw.prepare(sql).all(...(bound as never[]));
+        return { results: rows as T[], success: true, meta: { duration: 0 } } as D1Result<T>;
+      },
+      async run(): Promise<D1Result> {
+        queryCount += 1;
+        const info = raw.prepare(sql).run(...(bound as never[]));
+        return {
+          results: [],
+          success: true,
+          meta: {
+            duration: 0,
+            changes: Number(info.changes),
+            last_row_id: Number(info.lastInsertRowid)
+          }
+        } as D1Result;
+      }
+    };
+    return stmt as unknown as D1PreparedStatement;
+  };
+
+  return {
+    get queryCount() {
+      return queryCount;
+    },
+    resetQueryCount() {
+      queryCount = 0;
+    },
+    prepare(sql: string) {
+      return makeStatement(sql);
+    },
+    async batch(statements: D1PreparedStatement[]) {
+      const out: D1Result[] = [];
+      for (const s of statements) {
+        out.push(await s.run());
+      }
+      return out;
+    },
+    async exec(sql: string) {
+      raw.exec(sql);
+      return { count: 1, duration: 0 };
+    },
+    async dump() {
+      return new ArrayBuffer(0);
+    }
+  } as unknown as MockD1;
+}
+
+function makeEnv(db: MockD1): Bindings {
+  return {
+    DB: db,
+    APP_ENV: 'test',
+    APP_VERSION: '0.1.0',
+    DATABASE_LABEL: 'cloudflare-d1:payvault-db',
+    ASSETS: {
+      fetch: async () => new Response('<html><body>SPA</body></html>', { status: 200, headers: { 'Content-Type': 'text/html' } })
+    } as unknown as Fetcher
+  };
+}
+
+describe('PayVault Worker API (M1 + M2 parity)', () => {
+  it('returns health, security headers, correlation ID, and SPA fallback', async () => {
+    const env = makeEnv(createMemoryD1());
+    const health = await app.request('/api/health', { headers: { 'X-Request-Id': 'req-123' } }, env);
+    expect(health.status).toBe(200);
+    expect(await health.json()).toEqual({ status: 'ok' });
+    expect(health.headers.get('X-Request-Id')).toBe('req-123');
+    expect(health.headers.get('X-Content-Type-Options')).toBe('nosniff');
+    expect(health.headers.get('Referrer-Policy')).toBe('strict-origin-when-cross-origin');
+    expect(health.headers.get('X-Frame-Options')).toBe('DENY');
+    expect(health.headers.get('Cache-Control')).toBe('no-store');
+    expect(health.headers.get('Content-Security-Policy')).toContain("default-src 'self'");
+
+    const badReqId = await app.request('/api/health', { headers: { 'X-Request-Id': 'bad id with spaces!' } }, env);
+    expect(badReqId.headers.get('X-Request-Id')).toMatch(/^[0-9a-f-]{36}$/);
+
+    const huge = await app.request(
+      '/api/clients',
+      { method: 'POST', body: JSON.stringify({ name: 'x'.repeat(70000), contactName: '', email: '', phone: '', notes: '' }) },
+      env
+    );
+    expect(huge.status).toBe(413);
+    expect(((await huge.json()) as { error: { code: string } }).error.code).toBe('PAYLOAD_TOO_LARGE');
+
+    const hugeHeader = await app.request(
+      '/api/clients',
+      { method: 'POST', headers: { 'Content-Length': '70000' }, body: '{}' },
+      env
+    );
+    expect(hugeHeader.status).toBe(413);
+
+    const headersFile = readFileSync(fileURLToPath(new URL('../frontend/public/_headers', import.meta.url)), 'utf8');
+    expect(headersFile).toContain('Content-Security-Policy:');
+    expect(headersFile).toContain('X-Frame-Options: DENY');
+    expect(headersFile).toContain('X-Content-Type-Options: nosniff');
+    expect(headersFile).toContain('Referrer-Policy: strict-origin-when-cross-origin');
+
+    const missingApi = await app.request('/api/does-not-exist', {}, env);
+    expect(missingApi.status).toBe(404);
+    expect(await missingApi.json()).toEqual({ error: { code: 'NOT_FOUND', message: 'API endpoint not found' } });
+
+    const spa = await app.request('/clients/abc', {}, env);
+    expect(spa.status).toBe(200);
+    expect(await spa.text()).toContain('SPA');
+  });
+
+  it('returns default AppInfo and strictly validates theme without trimming', async () => {
+    const env = makeEnv(createMemoryD1());
+    const infoRes = await app.request('/api/app-info', {}, env);
+    expect(infoRes.status).toBe(200);
+    const info = (await infoRes.json()) as AppInfo;
+    expect(info).toEqual({
+      name: 'PayVault',
+      version: '0.1.0',
+      schemaVersion: 2,
+      databasePath: 'cloudflare-d1:payvault-db',
+      theme: 'dark'
+    });
+
+    const themeRes = await app.request('/api/settings/theme', {}, env);
+    expect(await themeRes.json()).toEqual({ theme: 'dark' });
+
+    const setLight = await app.request(
+      '/api/settings/theme',
+      { method: 'PUT', body: JSON.stringify({ theme: 'light' }) },
+      env
+    );
+    expect(setLight.status).toBe(200);
+    expect(await setLight.json()).toEqual({ theme: 'light' });
+
+    for (const bad of ['system', 'DARK', 'Light', 'dark ', ' light', 'dark\n', '']) {
+      const res = await app.request(
+        '/api/settings/theme',
+        { method: 'PUT', body: JSON.stringify({ theme: bad }) },
+        env
+      );
+      expect(res.status).toBe(400);
+      const body = (await res.json()) as { error: { code: string; message: string } };
+      expect(body.error.code).toBe('INVALID_THEME');
+      expect(body.error.message).toBe('theme must be "dark" or "light"');
+    }
+
+    const after = await app.request('/api/settings/theme', {}, env);
+    expect(await after.json()).toEqual({ theme: 'light' });
+  });
+
+  it('supports client CRUD, validation, LIKE wildcard escaping, pagination clamping, and query budget', async () => {
+    const db = createMemoryD1();
+    const env = makeEnv(db);
+
+    const badEmail = await app.request(
+      '/api/clients',
+      { method: 'POST', body: JSON.stringify({ name: 'Alice', contactName: '', email: 'Alice <a@b.com>', phone: '', notes: '' }) },
+      env
+    );
+    expect(badEmail.status).toBe(400);
+    expect((await badEmail.json()).error.message).toBe('invalid input: email format is invalid');
+
+    const createdRes = await app.request(
+      '/api/clients',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          name: '  Special 100%_Name  ',
+          contactName: 'Owner',
+          email: 'owner@example.com',
+          phone: '12345',
+          notes: 'note'
+        })
+      },
+      env
+    );
+    expect(createdRes.status).toBe(201);
+    const created = (await createdRes.json()) as Client;
+    expect(created.name).toBe('Special 100%_Name');
+    expect(created.status).toBe('active');
+    expect(created.id).toMatch(/^[0-9a-f]{32}$/);
+
+    await app.request(
+      '/api/clients',
+      { method: 'POST', body: JSON.stringify({ name: 'Special 1000XName', contactName: '', email: '', phone: '', notes: '' }) },
+      env
+    );
+
+    db.resetQueryCount();
+    const searchRes = await app.request('/api/clients?search=100%25_&status=active&limit=500&offset=-10', {}, env);
+    expect(searchRes.status).toBe(200);
+    const page = (await searchRes.json()) as ClientPage;
+    expect(db.queryCount).toBeLessThanOrEqual(2);
+    expect(page.limit).toBe(100);
+    expect(page.offset).toBe(0);
+    expect(page.total).toBe(1);
+    expect(page.items[0]?.id).toBe(created.id);
+
+    const emptyRes = await app.request('/api/clients?search=no-such-client', {}, env);
+    const emptyPage = (await emptyRes.json()) as ClientPage;
+    expect(emptyPage.items).toEqual([]);
+    expect(emptyPage.total).toBe(0);
+
+    const archRes = await app.request(
+      `/api/clients/${created.id}/status`,
+      { method: 'PATCH', body: JSON.stringify({ status: 'archived' }) },
+      env
+    );
+    expect(archRes.status).toBe(200);
+    expect(((await archRes.json()) as Client).status).toBe('archived');
+
+    const badStatus = await app.request('/api/clients?status=deleted', {}, env);
+    expect(badStatus.status).toBe(400);
+
+    const fetched = (await (await app.request(`/api/clients/${created.id}`, {}, env)).json()) as Client;
+    expect(fetched.id).toBe(created.id);
+    const updatedClient = (await (
+      await app.request(
+        `/api/clients/${created.id}`,
+        { method: 'PUT', body: JSON.stringify({ name: 'Path\\Name', contactName: 'Lead', email: 'lead@example.com', phone: '999', notes: 'upd' }) },
+        env
+      )
+    ).json()) as Client;
+    expect(updatedClient.name).toBe('Path\\Name');
+    expect(updatedClient.status).toBe('archived');
+
+    // Literal backslash LIKE escaping test.
+    const slashSearch = (await (
+      await app.request('/api/clients?search=Path%5CName&status=all', {}, env)
+    ).json()) as ClientPage;
+    expect(slashSearch.total).toBe(1);
+    expect(slashSearch.items[0]?.id).toBe(created.id);
+
+    // >100 rows clamping, default limit=25, and COLLATE NOCASE + id ordering.
+    const batchStmts: D1PreparedStatement[] = [];
+    for (let i = 0; i < 105; i++) {
+      const label = `ZClient-${String(i).padStart(3, '0')}`;
+      batchStmts.push(
+        db
+          .prepare(
+            "INSERT INTO clients (id, name, contact_name, email, phone, notes, status, created_at, updated_at) VALUES (?, ?, '', '', '', '', 'active', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')"
+          )
+          .bind(`bulk-${String(i).padStart(3, '0')}`, i % 2 === 0 ? label.toLowerCase() : label)
+      );
+    }
+    await db.batch(batchStmts);
+
+    const defaultPage = (await (await app.request('/api/clients?limit=0&offset=-5', {}, env)).json()) as ClientPage;
+    expect(defaultPage.limit).toBe(25);
+    expect(defaultPage.offset).toBe(0);
+    expect(defaultPage.items.length).toBe(25);
+
+    const maxPage = (await (await app.request('/api/clients?limit=500', {}, env)).json()) as ClientPage;
+    expect(maxPage.limit).toBe(100);
+    expect(maxPage.items.length).toBe(100);
+    expect(maxPage.total).toBe(107);
+    const names = maxPage.items.map((c) => c.name.toLowerCase());
+    expect(names).toEqual([...names].sort());
+
+    const unsafeOffset = await app.request('/api/clients?offset=1e20', {}, env);
+    expect(unsafeOffset.status).toBe(400);
+  });
+
+  it('enforces service ownership, atomic client existence check, and status reason clearing', async () => {
+    const db = createMemoryD1();
+    const env = makeEnv(db);
+
+    const missingCreate = await app.request(
+      '/api/services',
+      { method: 'POST', body: JSON.stringify({ clientId: 'missing-id', name: 'Hosting', description: '' }) },
+      env
+    );
+    expect(missingCreate.status).toBe(404);
+    expect(((await missingCreate.json()) as { error: { code: string } }).error.code).toBe('NOT_FOUND');
+
+    const missingList = await app.request('/api/services?clientId=missing-id', {}, env);
+    expect(missingList.status).toBe(404);
+
+    const c1 = (await (
+      await app.request(
+        '/api/clients',
+        { method: 'POST', body: JSON.stringify({ name: 'Client One', contactName: '', email: '', phone: '', notes: '' }) },
+        env
+      )
+    ).json()) as Client;
+
+    const c2 = (await (
+      await app.request(
+        '/api/clients',
+        { method: 'POST', body: JSON.stringify({ name: 'Client Two', contactName: '', email: '', phone: '', notes: '' }) },
+        env
+      )
+    ).json()) as Client;
+
+    const svc = (await (
+      await app.request(
+        '/api/services',
+        { method: 'POST', body: JSON.stringify({ clientId: c1.id, name: 'API Hosting', description: 'prod' }) },
+        env
+      )
+    ).json()) as Service;
+    expect(svc.status).toBe('active');
+    expect(svc.restrictionReason).toBe('');
+    expect(svc.restrictedAt).toBe('');
+
+    const upd = (await (
+      await app.request(
+        `/api/services/${svc.id}`,
+        { method: 'PUT', body: JSON.stringify({ clientId: c2.id, name: 'API Hosting Pro', description: 'updated' }) },
+        env
+      )
+    ).json()) as Service;
+    expect(upd.clientId).toBe(c1.id);
+    expect(upd.name).toBe('API Hosting Pro');
+    expect(upd.description).toBe('updated');
+
+    const restricted = (await (
+      await app.request(
+        `/api/services/${svc.id}/status`,
+        { method: 'PATCH', body: JSON.stringify({ status: 'restricted', reason: '  overdue  ' }) },
+        env
+      )
+    ).json()) as Service;
+    expect(restricted.status).toBe('restricted');
+    expect(restricted.restrictionReason).toBe('overdue');
+    expect(restricted.restrictedAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+
+    const inactivated = (await (
+      await app.request(
+        `/api/services/${svc.id}/status`,
+        { method: 'PATCH', body: JSON.stringify({ status: 'inactive', reason: 'clear me too' }) },
+        env
+      )
+    ).json()) as Service;
+    expect(inactivated.status).toBe('inactive');
+    expect(inactivated.restrictionReason).toBe('');
+    expect(inactivated.restrictedAt).toBe('');
+
+    const reactivated = (await (
+      await app.request(
+        `/api/services/${svc.id}/status`,
+        { method: 'PATCH', body: JSON.stringify({ status: 'active', reason: 'should clear' }) },
+        env
+      )
+    ).json()) as Service;
+    expect(reactivated.status).toBe('active');
+    expect(reactivated.restrictionReason).toBe('');
+    expect(reactivated.restrictedAt).toBe('');
+
+    // Concurrent distinct-client isolation test (no shared mutable state bleed).
+    await Promise.all([
+      app.request('/api/services', { method: 'POST', body: JSON.stringify({ clientId: c1.id, name: 'S-One', description: '' }) }, env),
+      app.request('/api/services', { method: 'POST', body: JSON.stringify({ clientId: c2.id, name: 'S-Two', description: '' }) }, env)
+    ]);
+    const [p1, p2] = await Promise.all([
+      app.request(`/api/services?clientId=${c1.id}`, {}, env).then((r) => r.json() as Promise<ServicePage>),
+      app.request(`/api/services?clientId=${c2.id}`, {}, env).then((r) => r.json() as Promise<ServicePage>)
+    ]);
+    expect(p1.items.every((i) => i.clientId === c1.id)).toBe(true);
+    expect(p2.items.every((i) => i.clientId === c2.id)).toBe(true);
+    expect(p2.items.map((i) => i.name)).toEqual(['S-Two']);
+  });
+});

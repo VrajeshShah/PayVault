@@ -1,73 +1,148 @@
-import { DesktopAPI } from '../../bindings/github.com/vrajeshshah/payvault/index.js';
-import type { AppInfo } from '../../bindings/github.com/vrajeshshah/payvault/internal/appservice/index.js';
 import type {
+  ApiErrorBody,
+  AppInfo,
   Client,
   ClientInput,
   ClientPage,
+  ClientStatus,
+  ClientStatusFilter,
   ListClientsFilter,
   ListServicesFilter,
   Service,
   ServiceInput,
-  ServicePage
-} from '../../bindings/github.com/vrajeshshah/payvault/internal/clients/index.js';
-
-export type ThemeName = 'dark' | 'light';
-export type ClientStatus = 'active' | 'archived';
-export type ClientStatusFilter = 'all' | ClientStatus;
-export type ServiceStatus = 'active' | 'restricted' | 'inactive';
+  ServicePage,
+  ServiceStatus,
+  ThemeName
+} from '../../../shared/types';
 
 export type {
   AppInfo,
   Client,
   ClientInput,
   ClientPage,
+  ClientStatus,
+  ClientStatusFilter,
   ListClientsFilter,
   ListServicesFilter,
   Service,
   ServiceInput,
-  ServicePage
+  ServicePage,
+  ServiceStatus,
+  ThemeName
 };
 
+async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers = new Headers(init?.headers);
+  if (init?.body !== undefined && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  const response = await fetch(path, { ...init, headers });
+  if (!response.ok) {
+    let message = `Request failed (${response.status})`;
+    try {
+      const payload = (await response.json()) as Partial<ApiErrorBody>;
+      if (payload?.error?.message) {
+        message = payload.error.message;
+      }
+    } catch {
+      // Keep status-based fallback message.
+    }
+    throw new Error(message);
+  }
+  if (response.status === 204) {
+    return undefined as T;
+  }
+  return (await response.json()) as T;
+}
+
 export async function getAppInfo(): Promise<AppInfo> {
-  return DesktopAPI.GetAppInfo();
+  return apiRequest<AppInfo>('/api/app-info');
+}
+
+export async function getTheme(): Promise<ThemeName> {
+  const res = await apiRequest<{ theme: ThemeName }>('/api/settings/theme');
+  return res.theme;
 }
 
 export async function setTheme(theme: ThemeName): Promise<void> {
-  return DesktopAPI.SetTheme(theme);
+  await apiRequest<{ theme: ThemeName }>('/api/settings/theme', {
+    method: 'PUT',
+    body: JSON.stringify({ theme })
+  });
 }
 
 export async function listClients(filter: ListClientsFilter): Promise<ClientPage> {
-  return DesktopAPI.ListClients(filter);
+  const params = new URLSearchParams();
+  if (filter.search) {
+    params.set('search', filter.search);
+  }
+  if (filter.status) {
+    params.set('status', filter.status);
+  }
+  if (filter.limit > 0) {
+    params.set('limit', String(filter.limit));
+  }
+  if (filter.offset > 0) {
+    params.set('offset', String(filter.offset));
+  }
+  const qs = params.toString();
+  return apiRequest<ClientPage>(qs ? `/api/clients?${qs}` : '/api/clients');
 }
 
 export async function getClient(id: string): Promise<Client> {
-  return DesktopAPI.GetClient(id);
+  return apiRequest<Client>(`/api/clients/${encodeURIComponent(id)}`);
 }
 
 export async function createClient(input: ClientInput): Promise<Client> {
-  return DesktopAPI.CreateClient(input);
+  return apiRequest<Client>('/api/clients', {
+    method: 'POST',
+    body: JSON.stringify(input)
+  });
 }
 
 export async function updateClient(id: string, input: ClientInput): Promise<Client> {
-  return DesktopAPI.UpdateClient(id, input);
+  return apiRequest<Client>(`/api/clients/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    body: JSON.stringify(input)
+  });
 }
 
 export async function setClientStatus(id: string, status: ClientStatus): Promise<Client> {
-  return DesktopAPI.SetClientStatus(id, status);
+  return apiRequest<Client>(`/api/clients/${encodeURIComponent(id)}/status`, {
+    method: 'PATCH',
+    body: JSON.stringify({ status })
+  });
 }
 
 export async function listServices(filter: ListServicesFilter): Promise<ServicePage> {
-  return DesktopAPI.ListServices(filter);
+  const params = new URLSearchParams();
+  params.set('clientId', filter.clientId);
+  if (filter.limit > 0) {
+    params.set('limit', String(filter.limit));
+  }
+  if (filter.offset > 0) {
+    params.set('offset', String(filter.offset));
+  }
+  return apiRequest<ServicePage>(`/api/services?${params.toString()}`);
 }
 
 export async function createService(input: ServiceInput): Promise<Service> {
-  return DesktopAPI.CreateService(input);
+  return apiRequest<Service>('/api/services', {
+    method: 'POST',
+    body: JSON.stringify(input)
+  });
 }
 
 export async function updateService(id: string, input: ServiceInput): Promise<Service> {
-  return DesktopAPI.UpdateService(id, input);
+  return apiRequest<Service>(`/api/services/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    body: JSON.stringify(input)
+  });
 }
 
 export async function setServiceStatus(id: string, status: ServiceStatus, reason: string): Promise<Service> {
-  return DesktopAPI.SetServiceStatus(id, status, reason);
+  return apiRequest<Service>(`/api/services/${encodeURIComponent(id)}/status`, {
+    method: 'PATCH',
+    body: JSON.stringify({ status, reason })
+  });
 }
