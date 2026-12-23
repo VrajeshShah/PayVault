@@ -11,6 +11,7 @@ import (
 	"testing/fstest"
 
 	"github.com/vrajeshshah/payvault/internal/appinfo"
+	"github.com/vrajeshshah/payvault/internal/clients"
 	"github.com/vrajeshshah/payvault/internal/database"
 	"github.com/vrajeshshah/payvault/internal/settings"
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -63,15 +64,18 @@ func TestInitAppServiceAndShutdown(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "payvault.db")
 	logger := testLogger()
 
-	svc, err := initAppService(ctx, dbPath, logger)
+	svc, clientStore, err := initAppService(ctx, dbPath, logger)
 	if err != nil {
 		t.Fatalf("initAppService() error = %v", err)
+	}
+	if clientStore == nil {
+		t.Fatal("initAppService() returned nil clientStore")
 	}
 	info, err := svc.GetAppInfo(ctx)
 	if err != nil {
 		t.Fatalf("GetAppInfo() error = %v", err)
 	}
-	if info.Version != appinfo.Version || info.SchemaVersion != 1 || info.Theme != "dark" {
+	if info.Version != appinfo.Version || info.SchemaVersion != 2 || info.Theme != "dark" {
 		t.Fatalf("unexpected AppInfo: %+v", info)
 	}
 
@@ -103,7 +107,7 @@ func TestDesktopAPI(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "desktop-api.db")
 	logger := testLogger()
 
-	svc, err := initAppService(ctx, dbPath, logger)
+	svc, clientStore, err := initAppService(ctx, dbPath, logger)
 	if err != nil {
 		t.Fatalf("initAppService() error = %v", err)
 	}
@@ -111,12 +115,12 @@ func TestDesktopAPI(t *testing.T) {
 		shutdownService(svc, logger)
 	})
 
-	api := &DesktopAPI{svc: svc}
+	api := &DesktopAPI{svc: svc, clients: clientStore}
 	info, err := api.GetAppInfo(ctx)
 	if err != nil {
 		t.Fatalf("DesktopAPI.GetAppInfo() error = %v", err)
 	}
-	if info.Version != appinfo.Version || info.SchemaVersion != 1 || info.Theme != settings.ThemeDark {
+	if info.Version != appinfo.Version || info.SchemaVersion != 2 || info.Theme != settings.ThemeDark {
 		t.Fatalf("unexpected DesktopAPI AppInfo: %+v", info)
 	}
 
@@ -134,6 +138,48 @@ func TestDesktopAPI(t *testing.T) {
 	}
 	if err := api.SetTheme(ctx, "invalid"); !errors.Is(err, settings.ErrInvalidTheme) {
 		t.Fatalf("DesktopAPI.SetTheme(invalid) err = %v, want ErrInvalidTheme", err)
+	}
+
+	created, err := api.CreateClient(ctx, clients.ClientInput{Name: "Globex", Email: "ops@globex.example"})
+	if err != nil {
+		t.Fatalf("DesktopAPI.CreateClient() error = %v", err)
+	}
+	got, err := api.GetClient(ctx, created.ID)
+	if err != nil || got.Name != "Globex" {
+		t.Fatalf("DesktopAPI.GetClient() = %+v, err=%v", got, err)
+	}
+	updated, err := api.UpdateClient(ctx, created.ID, clients.ClientInput{Name: "Globex Corp", Email: "billing@globex.example"})
+	if err != nil || updated.Name != "Globex Corp" {
+		t.Fatalf("DesktopAPI.UpdateClient() = %+v, err=%v", updated, err)
+	}
+	page, err := api.ListClients(ctx, clients.ListClientsFilter{Search: "Globex"})
+	if err != nil || page.Total != 1 {
+		t.Fatalf("DesktopAPI.ListClients() = %+v, err=%v", page, err)
+	}
+	archived, err := api.SetClientStatus(ctx, created.ID, clients.StatusArchived)
+	if err != nil || archived.Status != clients.StatusArchived {
+		t.Fatalf("DesktopAPI.SetClientStatus() = %+v, err=%v", archived, err)
+	}
+
+	service, err := api.CreateService(ctx, clients.ServiceInput{ClientID: created.ID, Name: "Cloud Backup"})
+	if err != nil {
+		t.Fatalf("DesktopAPI.CreateService() error = %v", err)
+	}
+	updatedSvc, err := api.UpdateService(ctx, service.ID, clients.ServiceInput{Name: "Managed Backup", Description: "Daily"})
+	if err != nil || updatedSvc.Name != "Managed Backup" {
+		t.Fatalf("DesktopAPI.UpdateService() = %+v, err=%v", updatedSvc, err)
+	}
+	restricted, err := api.SetServiceStatus(ctx, service.ID, clients.ServiceRestricted, "Invoice pending")
+	if err != nil || restricted.Status != clients.ServiceRestricted || restricted.RestrictionReason != "Invoice pending" {
+		t.Fatalf("DesktopAPI.SetServiceStatus(restricted) = %+v, err=%v", restricted, err)
+	}
+	svcPage, err := api.ListServices(ctx, clients.ListServicesFilter{ClientID: created.ID})
+	if err != nil || svcPage.Total != 1 {
+		t.Fatalf("DesktopAPI.ListServices() = %+v, err=%v", svcPage, err)
+	}
+	reactivated, err := api.SetServiceStatus(ctx, service.ID, clients.ServiceActive, "")
+	if err != nil || reactivated.Status != clients.ServiceActive || reactivated.RestrictionReason != "" {
+		t.Fatalf("DesktopAPI.SetServiceStatus(active) = %+v, err=%v", reactivated, err)
 	}
 }
 

@@ -2,6 +2,7 @@ package database_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"io"
 	"log/slog"
@@ -10,9 +11,13 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/fstest"
 
+	"github.com/pressly/goose/v3"
+	"github.com/vrajeshshah/payvault/db/migrations"
 	"github.com/vrajeshshah/payvault/internal/appinfo"
 	"github.com/vrajeshshah/payvault/internal/database"
+	_ "modernc.org/sqlite"
 )
 
 func TestOpenCreatesSchemaAndSetsVersion(t *testing.T) {
@@ -52,8 +57,8 @@ func TestOpenCreatesSchemaAndSetsVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SchemaVersion() unexpected error: %v", err)
 	}
-	if ver != 1 {
-		t.Fatalf("SchemaVersion() = %d, want 1", ver)
+	if ver != 2 {
+		t.Fatalf("SchemaVersion() = %d, want 2", ver)
 	}
 	if appinfo.Version != "0.1.0" {
 		t.Fatalf("appinfo.Version = %q, want 0.1.0", appinfo.Version)
@@ -152,8 +157,8 @@ func TestOpenIdempotentMigrationPreservesData(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SchemaVersion() error: %v", err)
 	}
-	if ver != 1 {
-		t.Fatalf("SchemaVersion() = %d, want 1", ver)
+	if ver != 2 {
+		t.Fatalf("SchemaVersion() = %d, want 2", ver)
 	}
 
 	var value string
@@ -290,5 +295,100 @@ func TestConcurrentDistinctDatabasesIsolation(t *testing.T) {
 	close(errCh)
 	for err := range errCh {
 		t.Fatalf("concurrent isolation failure: %v", err)
+	}
+}
+
+func TestUpgradeFromV1PreservesSettingsAndEnforcesSchemaV2(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "upgrade.db")
+
+	rawDB, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("sql.Open() error: %v", err)
+	}
+	rawDB.SetMaxOpenConns(1)
+	rawDB.SetMaxIdleConns(1)
+
+	v1Data, err := migrations.FS.ReadFile("00001_initial_schema.sql")
+	if err != nil {
+		_ = rawDB.Close()
+		t.Fatalf("read v1 migration error: %v", err)
+	}
+	v1FS := fstest.MapFS{
+		"00001_initial_schema.sql": &fstest.MapFile{Data: v1Data},
+	}
+	provider, err := goose.NewProvider(goose.DialectSQLite3, rawDB, v1FS)
+	if err != nil {
+		_ = rawDB.Close()
+		t.Fatalf("goose.NewProvider(v1) error: %v", err)
+	}
+	if _, err := provider.Up(ctx); err != nil {
+		_ = rawDB.Close()
+		t.Fatalf("apply v1 migration error: %v", err)
+	}
+	if _, err := rawDB.ExecContext(
+		ctx,
+		`INSERT INTO application_settings (key, value, updated_at) VALUES (?, ?, ?)`,
+		"appearance.theme", "light", "2026-12-22T00:00:00Z",
+	); err != nil {
+		_ = rawDB.Close()
+		t.Fatalf("insert v1 setting error: %v", err)
+	}
+	if err := rawDB.Close(); err != nil {
+		t.Fatalf("close v1 db error: %v", err)
+	}
+
+	upgraded, err := database.Open(ctx, dbPath, nil)
+	if err != nil {
+		t.Fatalf("database.Open(upgrade) error: %v", err)
+	}
+	t.Cleanup(func() {
+		if closeErr := upgraded.Close(); closeErr != nil {
+			t.Errorf("upgraded.Close() error: %v", closeErr)
+		}
+	})
+
+	ver, err := upgraded.SchemaVersion(ctx)
+	if err != nil || ver != 2 {
+		t.Fatalf("upgraded SchemaVersion() = %d, err=%v; want 2", ver, err)
+	}
+
+	var theme string
+	if err := upgraded.SQL().QueryRowContext(
+		ctx,
+		`SELECT value FROM application_settings WHERE key = ?`,
+		"appearance.theme",
+	).Scan(&theme); err != nil || theme != "light" {
+		t.Fatalf("preserved theme = %q, err=%v; want light", theme, err)
+	}
+
+	for _, table := range []string{"clients", "services"} {
+		var name string
+		if err := upgraded.SQL().QueryRowContext(
+			ctx,
+			`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`,
+			table,
+		).Scan(&name); err != nil || name != table {
+			t.Fatalf("missing table %q after upgrade: err=%v", table, err)
+		}
+	}
+	for _, index := range []string{"idx_clients_status_name", "idx_services_client_id"} {
+		var name string
+		if err := upgraded.SQL().QueryRowContext(
+			ctx,
+			`SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?`,
+			index,
+		).Scan(&name); err != nil || name != index {
+			t.Fatalf("missing index %q after upgrade: err=%v", index, err)
+		}
+	}
+
+	if _, err := upgraded.SQL().ExecContext(
+		ctx,
+		`INSERT INTO services (id, client_id, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
+		"orphan-svc", "missing-client", "Orphan Service", "2026-12-22T00:00:00Z", "2026-12-22T00:00:00Z",
+	); err == nil {
+		t.Fatal("expected foreign key constraint error inserting orphan services.client_id")
 	}
 }

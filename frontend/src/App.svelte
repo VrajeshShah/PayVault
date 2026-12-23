@@ -108,9 +108,9 @@
               <path d="M2 6.5h12" />
             </svg>
           {:else}
-            <svg class="h-4 w-4 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-              <circle cx="8" cy="8" r="2.2" />
-              <path d="M8 2v1.6M8 12.4V14M2 8h1.6M12.4 8H14M3.8 3.8l1.1 1.1M11.1 11.1l1.1 1.1M12.2 3.8l-1.1 1.1M4.9 11.1l-1.1 1.1" stroke-linecap="round" />
+            <svg class="h-4 w-4 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="8" cy="8" r="2.1" />
+              <path d="M6.8 1.9h2.4l.35 1.55a4.6 4.6 0 0 1 1.25.52l1.36-.85 1.7 1.7-.85 1.36c.22.39.4.81.52 1.25l1.55.35v2.4l-1.55.35a4.6 4.6 0 0 1-.52 1.25l.85 1.36-1.7 1.7-1.36-.85a4.6 4.6 0 0 1-1.25.52l-.35 1.55H6.8l-.35-1.55a4.6 4.6 0 0 1-1.25-.52l-1.36.85-1.7-1.7.85-1.36a4.6 4.6 0 0 1-.52-1.25L1.9 9.2V6.8l1.55-.35c.12-.44.3-.86.52-1.25l-.85-1.36 1.7-1.7 1.36.85c.39-.22.81-.4 1.25-.52L6.8 1.9Z" />
             </svg>
           {/if}
           <span>{item.label}</span>

@@ -4,10 +4,12 @@ import type { AppInfo } from './lib/api';
 
 const mockGetAppInfo = vi.fn<() => Promise<AppInfo>>();
 const mockSetTheme = vi.fn<(theme: 'dark' | 'light') => Promise<void>>();
+const mockListClients = vi.fn();
 
 vi.mock('./lib/api', () => ({
   getAppInfo: () => mockGetAppInfo(),
-  setTheme: (theme: 'dark' | 'light') => mockSetTheme(theme)
+  setTheme: (theme: 'dark' | 'light') => mockSetTheme(theme),
+  listClients: (filter: unknown) => mockListClients(filter)
 }));
 
 import App from './App.svelte';
@@ -15,7 +17,7 @@ import App from './App.svelte';
 const defaultInfo: AppInfo = {
   name: 'PayVault',
   version: '0.1.0',
-  schemaVersion: 1,
+  schemaVersion: 2,
   databasePath: '/tmp/payvault-test/payvault.db',
   theme: 'dark'
 };
@@ -25,8 +27,10 @@ describe('App shell', () => {
     document.documentElement.removeAttribute('data-theme');
     mockGetAppInfo.mockReset();
     mockSetTheme.mockReset();
+    mockListClients.mockReset();
     mockGetAppInfo.mockResolvedValue({ ...defaultInfo });
     mockSetTheme.mockResolvedValue(undefined);
+    mockListClients.mockResolvedValue({ items: [], total: 0, limit: 25, offset: 0 });
   });
 
   afterEach(() => {
@@ -53,7 +57,9 @@ describe('App shell', () => {
 
     await fireEvent.click(screen.getByRole('button', { name: 'Clients' }));
     expect(screen.getByRole('heading', { name: 'Clients' })).toBeTruthy();
-    expect(screen.getByText('No clients yet')).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.getByText('No clients yet')).toBeTruthy();
+    });
 
     await fireEvent.click(screen.getByRole('button', { name: 'Payments' }));
     expect(screen.getByRole('heading', { name: 'Payments' })).toBeTruthy();
@@ -72,7 +78,7 @@ describe('App shell', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
 
     expect(screen.getByText('0.1.0')).toBeTruthy();
-    expect(screen.getByText('1')).toBeTruthy();
+    expect(screen.getByText('2')).toBeTruthy();
     expect(screen.getByText('/tmp/payvault-test/payvault.db')).toBeTruthy();
 
     cleanup();
@@ -89,7 +95,7 @@ describe('App shell', () => {
     const unavailableValues = screen.getAllByText('Unavailable');
     expect(unavailableValues.length).toBeGreaterThanOrEqual(2);
     expect(screen.queryByText('0.1.0')).toBeNull();
-    expect(screen.queryByText('1')).toBeNull();
+    expect(screen.queryByText('2')).toBeNull();
   });
 
   it('toggles theme immediately between Dark and Light and persists via backend', async () => {

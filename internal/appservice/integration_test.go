@@ -143,7 +143,7 @@ func assertFrontendDistPresent(t *testing.T) {
 	}
 }
 
-// Criterion 1: Fresh DB startup initializes schema v1 separately from appinfo.Version "0.1.0".
+// Criterion 1: Fresh DB startup initializes schema v2 separately from appinfo.Version "0.1.0".
 func TestIntegrationFreshStartupAndVersions(t *testing.T) {
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "fresh", "payvault.db")
@@ -182,8 +182,8 @@ func TestIntegrationFreshStartupAndVersions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SchemaVersion() error: %v", err)
 	}
-	if schemaVer != 1 {
-		t.Fatalf("SchemaVersion() = %d, want 1", schemaVer)
+	if schemaVer != 2 {
+		t.Fatalf("SchemaVersion() = %d, want 2", schemaVer)
 	}
 	if appinfo.Version != "0.1.0" {
 		t.Fatalf("appinfo.Version = %q, want 0.1.0", appinfo.Version)
@@ -193,15 +193,15 @@ func TestIntegrationFreshStartupAndVersions(t *testing.T) {
 	if err := stack.db.SQL().QueryRowContext(ctx, `SELECT MAX(version_id) FROM goose_db_version`).Scan(&gooseVer); err != nil {
 		t.Fatalf("query goose_db_version error: %v", err)
 	}
-	if gooseVer != 1 {
-		t.Fatalf("goose_db_version MAX(version_id) = %d, want 1", gooseVer)
+	if gooseVer != 2 {
+		t.Fatalf("goose_db_version MAX(version_id) = %d, want 2", gooseVer)
 	}
 
 	info, err := stack.svc.GetAppInfo(ctx)
 	if err != nil {
 		t.Fatalf("GetAppInfo() error: %v", err)
 	}
-	if info.Name != appinfo.Name || info.Version != "0.1.0" || info.SchemaVersion != 1 {
+	if info.Name != appinfo.Name || info.Version != "0.1.0" || info.SchemaVersion != 2 {
 		t.Fatalf("unexpected AppInfo identity/versions: %+v", info)
 	}
 	if info.DatabasePath != dbPath || info.Theme != settings.ThemeDark {
@@ -210,8 +210,8 @@ func TestIntegrationFreshStartupAndVersions(t *testing.T) {
 
 	logs := parseJSONLogs(t, stack.logBuf)
 	assertLogContains(t, logs, "database migrations checked", map[string]any{
-		"applied":        float64(1),
-		"schema_version": float64(1),
+		"applied":        float64(2),
+		"schema_version": float64(2),
 	})
 	assertLogContains(t, logs, "database ready", map[string]any{
 		"path": dbPath,
@@ -382,8 +382,8 @@ func TestIntegrationIdempotentRemigration(t *testing.T) {
 	})
 
 	schemaVer, err := second.db.SchemaVersion(ctx)
-	if err != nil || schemaVer != 1 {
-		t.Fatalf("SchemaVersion() after remigration = %d err=%v; want 1", schemaVer, err)
+	if err != nil || schemaVer != 2 {
+		t.Fatalf("SchemaVersion() after remigration = %d err=%v; want 2", schemaVer, err)
 	}
 	theme, err := second.svc.GetTheme(ctx)
 	if err != nil || theme != settings.ThemeLight {
@@ -393,7 +393,7 @@ func TestIntegrationIdempotentRemigration(t *testing.T) {
 	logs := parseJSONLogs(t, second.logBuf)
 	assertLogContains(t, logs, "database migrations checked", map[string]any{
 		"applied":        float64(0),
-		"schema_version": float64(1),
+		"schema_version": float64(2),
 	})
 }
 
@@ -427,7 +427,7 @@ func runParallelWorker(ctx context.Context, dbPath, wantTheme string) error {
 	if err != nil {
 		return err
 	}
-	if gotTheme != wantTheme || info.Theme != wantTheme || info.DatabasePath != dbPath || info.SchemaVersion != 1 || info.Version != "0.1.0" {
+	if gotTheme != wantTheme || info.Theme != wantTheme || info.DatabasePath != dbPath || info.SchemaVersion != 2 || info.Version != "0.1.0" {
 		return fmt.Errorf("isolation mismatch for %s: gotTheme=%q info=%+v wantTheme=%q", dbPath, gotTheme, info, wantTheme)
 	}
 	return nil

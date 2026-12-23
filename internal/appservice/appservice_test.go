@@ -76,8 +76,8 @@ func TestGetAppInfoAndThemeRoundtrip(t *testing.T) {
 	if info.Version != "0.1.0" {
 		t.Fatalf("Version = %q, want 0.1.0", info.Version)
 	}
-	if info.SchemaVersion != 1 {
-		t.Fatalf("SchemaVersion = %d, want 1", info.SchemaVersion)
+	if info.SchemaVersion != 2 {
+		t.Fatalf("SchemaVersion = %d, want 2", info.SchemaVersion)
 	}
 	if info.DatabasePath != dbPath {
 		t.Fatalf("DatabasePath = %q, want %q", info.DatabasePath, dbPath)
@@ -159,7 +159,7 @@ func TestConcurrentDistinctServicesIsolation(t *testing.T) {
 				errCh <- err
 				return
 			}
-			if info.DatabasePath != dbPath || info.Theme != wantTheme || info.SchemaVersion != 1 {
+			if info.DatabasePath != dbPath || info.Theme != wantTheme || info.SchemaVersion != 2 {
 				errCh <- fmt.Errorf("svc %d unexpected info: %+v", id, info)
 			}
 		}(i)
