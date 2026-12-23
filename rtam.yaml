@@ -1,5 +1,5 @@
 schema_version: 1
-stack: go
+stack: typescript
 owners: ["@platform-team"]
 # gate_image: ""  # optional @sha256 pin for --ci; omitted uses ghcr.io/vrajeshshah/rtam-gates:<rtam version>
 service:
@@ -10,12 +10,18 @@ allowed_paths:
 protected_paths:
     - ".env.test"
 test_paths:
-    - "**/*_test.go"
+    - "**/*.test.ts"
+    - "**/*.spec.ts"
+    - "**/*.test.tsx"
+    - "**/*.spec.tsx"
+    - "**/*.test.js"
+    - "**/*.spec.js"
+    - "**/__tests__/**"
 infra_paths:
     - "infra/**/*.tf"
     - "deploy/k8s/**/*.yaml"
 manifest:
-    excluded_build_dirs: ["bin", "dist", ".gocache", "frontend/.svelte-kit", "frontend/build", "frontend/dist", "frontend/node_modules", "node_modules"]
+    excluded_build_dirs: ["node_modules", "dist", "build", ".svelte-kit", ".next", ".nuxt", ".wrangler", "coverage", "frontend/.svelte-kit", "frontend/build", "frontend/dist", "frontend/node_modules"]
 anti_cheat:
     extra_suppression_patterns: []
 quality:
@@ -36,18 +42,18 @@ quality:
     dead_code:
         enabled: true
 commands:
-    unit_report_format: "go-json"
+    unit_report_format: "junit"
 contracts:
     openapi: "api/openapi.yaml"
     proto_dir: "api/proto/"
     events_dir: "api/events/"
     events_compatibility_mode: "backward"
-    migrations: "db/migrations/"
+    migrations: "migrations/"
 risk_triggers:
     tier2_paths:
-        - "internal/auth/**"
-        - "internal/payments/**"
-        - "db/migrations/**"
+        - "src/auth/**"
+        - "src/payments/**"
+        - "migrations/**"
     tier2_keywords:
         - "auth"
         - "authz"
@@ -65,8 +71,11 @@ risk_triggers:
         - "token"
     tier2_loc_threshold: 400
     lockfiles:
-        - "go.mod"
-        - "go.sum"
+        - "package-lock.json"
+        - "pnpm-lock.yaml"
+        - "yarn.lock"
+        - "bun.lock"
+        - "bun.lockb"
 mutation:
     min_efficacy_percent: 80
     min_mutant_coverage_percent: 70
