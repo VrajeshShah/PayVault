@@ -5,6 +5,8 @@ on:
     branches: [main]
   push:
     branches: [main]
+    tags:
+      - 'v*'
   workflow_dispatch:
 
 permissions:
@@ -54,10 +56,13 @@ jobs:
         run: npm run deploy:dry-run
 
   deploy:
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || github.event_name == 'workflow_dispatch'
     needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    concurrency:
+      group: payvault-production-deploy
+      cancel-in-progress: false
     environment: production
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -99,7 +104,7 @@ jobs:
       - name: Upload encrypted D1 backup artifact
         uses: actions/upload-artifact@v4
         with:
-          name: d1-backup-${{ github.run_id }}-${{ github.run_attempt }}
+          name: d1-backup-${{ github.ref_name }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: backup.sql.gpg
           retention-days: 90
           if-no-files-found: error
@@ -108,7 +113,12 @@ jobs:
         run: npx wrangler d1 migrations apply payvault-db --remote
 
       - name: Deploy Worker
-        run: npx wrangler deploy --var APP_ENV:production
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            npx wrangler deploy --var APP_ENV:production --var APP_VERSION:"${GITHUB_REF_NAME#v}"
+          else
+            npx wrangler deploy --var APP_ENV:production
+          fi
 
       - name: Post-deploy smoke check
         run: |
