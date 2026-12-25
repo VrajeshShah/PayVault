@@ -5,11 +5,17 @@ import type { AppInfo } from './lib/api';
 const mockGetAppInfo = vi.fn<() => Promise<AppInfo>>();
 const mockSetTheme = vi.fn<(theme: 'dark' | 'light') => Promise<void>>();
 const mockListClients = vi.fn();
+const mockGetOverviewSummary = vi.fn();
+const mockListObligations = vi.fn();
+const mockListTransactions = vi.fn();
 
 vi.mock('./lib/api', () => ({
   getAppInfo: () => mockGetAppInfo(),
   setTheme: (theme: 'dark' | 'light') => mockSetTheme(theme),
-  listClients: (filter: unknown) => mockListClients(filter)
+  listClients: (filter: unknown) => mockListClients(filter),
+  getOverviewSummary: () => mockGetOverviewSummary(),
+  listObligations: (...args: unknown[]) => mockListObligations(...args),
+  listTransactions: (...args: unknown[]) => mockListTransactions(...args)
 }));
 
 import App from './App.svelte';
@@ -28,9 +34,30 @@ describe('App shell', () => {
     mockGetAppInfo.mockReset();
     mockSetTheme.mockReset();
     mockListClients.mockReset();
+    mockGetOverviewSummary.mockReset();
+    mockListObligations.mockReset();
+    mockListTransactions.mockReset();
     mockGetAppInfo.mockResolvedValue({ ...defaultInfo });
     mockSetTheme.mockResolvedValue(undefined);
     mockListClients.mockResolvedValue({ items: [], total: 0, limit: 25, offset: 0 });
+    mockGetOverviewSummary.mockResolvedValue({
+      asOfDate: '2026-12-25',
+      dueSoonDays: 7,
+      overdueCount: 0,
+      overduePaise: 0,
+      dueSoonCount: 0,
+      dueSoonPaise: 0,
+      recentReceivedCount: 0,
+      recentReceivedPaise: 0,
+      outstandingPaise: 0,
+      activeClientsCount: 0,
+      overdueObligations: [],
+      dueSoonObligations: [],
+      recentTransactions: [],
+      clientBalances: []
+    });
+    mockListObligations.mockResolvedValue({ items: [], total: 0, limit: 25, offset: 0 });
+    mockListTransactions.mockResolvedValue({ items: [], total: 0, limit: 25, offset: 0 });
   });
 
   afterEach(() => {
@@ -42,9 +69,11 @@ describe('App shell', () => {
 
     expect(document.documentElement.dataset.theme).toBe('dark');
     expect(screen.getByRole('heading', { name: 'Overview' })).toBeTruthy();
-    expect(screen.getByText('Nothing needs attention yet')).toBeTruthy();
-    expect(screen.getByText('No overdue obligations')).toBeTruthy();
-    expect(screen.getByText('No payments logged')).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.getByText('Nothing needs attention yet')).toBeTruthy();
+      expect(screen.getByText('No overdue obligations')).toBeTruthy();
+      expect(screen.getByText('No payments logged')).toBeTruthy();
+    });
 
     await waitFor(() => {
       expect(mockGetAppInfo).toHaveBeenCalledTimes(1);
@@ -63,7 +92,9 @@ describe('App shell', () => {
 
     await fireEvent.click(screen.getByRole('button', { name: 'Payments' }));
     expect(screen.getByRole('heading', { name: 'Payments' })).toBeTruthy();
-    expect(screen.getByText('No all payments')).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.getByText('No payment obligations yet')).toBeTruthy();
+    });
 
     await fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
     expect(screen.getByRole('heading', { name: 'Settings' })).toBeTruthy();

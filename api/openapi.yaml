@@ -1,0 +1,1268 @@
+openapi: 3.0.3
+info:
+  title: PayVault API
+  version: 0.1.0
+  description: HTTP API for PayVault running on Cloudflare Workers, Hono, and D1.
+servers:
+  - url: http://app:8787
+    description: Docker DAST target alias inside rtam-net
+  - url: http://127.0.0.1:8787
+    description: Local wrangler dev server
+paths:
+  /api/health:
+    get:
+      summary: Health check
+      operationId: getHealth
+      responses:
+        '200':
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [ok]
+  /api/app-info:
+    get:
+      summary: Application metadata and active theme
+      operationId: getAppInfo
+      responses:
+        '200':
+          description: Application metadata
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AppInfo'
+  /api/settings/theme:
+    get:
+      summary: Get saved theme preference
+      operationId: getTheme
+      responses:
+        '200':
+          description: Current theme preference
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ThemeResponse'
+    put:
+      summary: Update theme preference
+      operationId: setTheme
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [theme]
+              properties:
+                theme:
+                  type: string
+                  enum: [dark, light]
+      responses:
+        '200':
+          description: Updated theme preference
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ThemeResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+  /api/clients:
+    get:
+      summary: List clients with search, status filter, and pagination
+      operationId: listClients
+      parameters:
+        - name: search
+          in: query
+          schema:
+            type: string
+            maxLength: 160
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [all, active, archived]
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: -1000000
+            maximum: 1000000
+            default: 25
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: -1000000
+            maximum: 1000000
+            default: 0
+      responses:
+        '200':
+          description: Paginated list of clients
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClientPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+    post:
+      summary: Create a client
+      operationId: createClient
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClientInput'
+      responses:
+        '201':
+          description: Created client
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Client'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+  /api/clients/{id}:
+    get:
+      summary: Get client by ID
+      operationId: getClient
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: Client record
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Client'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      summary: Update client details
+      operationId: updateClient
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClientInput'
+      responses:
+        '200':
+          description: Updated client
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Client'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/clients/{id}/status:
+    patch:
+      summary: Archive or reactivate a client
+      operationId: setClientStatus
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [status]
+              properties:
+                status:
+                  type: string
+                  enum: [active, archived]
+      responses:
+        '200':
+          description: Updated client
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Client'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/services:
+    get:
+      summary: List services for a client
+      operationId: listServices
+      parameters:
+        - name: clientId
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+            pattern: "^[^\\x00-\\x1f\\x7f]*[^\\s\\x00-\\x1f\\x7f][^\\x00-\\x1f\\x7f]*$"
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: -1000000
+            maximum: 1000000
+            default: 25
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: -1000000
+            maximum: 1000000
+            default: 0
+      responses:
+        '200':
+          description: Paginated list of services
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServicePage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      summary: Create a service for a client
+      operationId: createService
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ServiceCreateInput'
+      responses:
+        '201':
+          description: Created service
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Service'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/services/{id}:
+    put:
+      summary: Update a service
+      operationId: updateService
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ServiceUpdateInput'
+      responses:
+        '200':
+          description: Updated service
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Service'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/services/{id}/status:
+    patch:
+      summary: Update service status and local restriction note
+      operationId: setServiceStatus
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [status]
+              properties:
+                status:
+                  type: string
+                  enum: [active, restricted, inactive]
+                reason:
+                  type: string
+                  maxLength: 2000
+                  default: ''
+      responses:
+        '200':
+          description: Updated service
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Service'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/overview:
+    get:
+      summary: Overview payment summary and attention queue
+      operationId: getOverviewSummary
+      responses:
+        '200':
+          description: Overview summary
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OverviewSummary'
+  /api/agreements:
+    get:
+      summary: List billing agreements
+      operationId: listAgreements
+      parameters:
+        - name: clientId
+          in: query
+          schema:
+            type: string
+            maxLength: 128
+            pattern: "^[^\\x00-\\x1f\\x7f]*$"
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: -1000000
+            maximum: 1000000
+            default: 25
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: -1000000
+            maximum: 1000000
+            default: 0
+      responses:
+        '200':
+          description: Paginated agreements
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgreementPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+    post:
+      summary: Create a billing agreement and optional initial obligations
+      operationId: createAgreement
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AgreementInput'
+      responses:
+        '201':
+          description: Created agreement
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [agreement, generatedObligations]
+                properties:
+                  agreement:
+                    $ref: '#/components/schemas/Agreement'
+                  generatedObligations:
+                    type: integer
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/payments/obligations:
+    get:
+      summary: List payment obligations with filter and pagination
+      operationId: listObligations
+      parameters:
+        - name: filter
+          in: query
+          schema:
+            type: string
+            enum: [all, overdue, due_soon, upcoming, partial, paid, void]
+            default: all
+        - name: clientId
+          in: query
+          schema:
+            type: string
+            maxLength: 128
+            pattern: "^[^\\x00-\\x1f\\x7f]*$"
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: -1000000
+            maximum: 1000000
+            default: 25
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: -1000000
+            maximum: 1000000
+            default: 0
+      responses:
+        '200':
+          description: Paginated obligations
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObligationPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+    post:
+      summary: Create a manual payment obligation
+      operationId: createObligation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ObligationInput'
+      responses:
+        '201':
+          description: Created obligation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Obligation'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/payments/obligations/{id}/extend:
+    post:
+      summary: Extend an obligation due date preserving original due date
+      operationId: extendObligation
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [newDueDate]
+              properties:
+                newDueDate:
+                  type: string
+                  pattern: "^(?:(?:19[7-9][0-9]|20[0-9][0-9]|2100)-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12][0-9]|3[01])|(?:0[469]|11)-(?:0[1-9]|[12][0-9]|30)|02-(?:0[1-9]|1[0-9]|2[0-8]))|(?:19(?:7[26]|8[048]|9[26])|20(?:[02468][048]|[13579][26]))-02-29)$"
+                reason:
+                  type: string
+                  maxLength: 2000
+                  default: ''
+      responses:
+        '200':
+          description: Extended obligation and history record
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [obligation, extension]
+                properties:
+                  obligation:
+                    $ref: '#/components/schemas/Obligation'
+                  extension:
+                    $ref: '#/components/schemas/Extension'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/payments/transactions:
+    get:
+      summary: List recorded and voided payment transactions
+      operationId: listTransactions
+      parameters:
+        - name: clientId
+          in: query
+          schema:
+            type: string
+            maxLength: 128
+            pattern: "^[^\\x00-\\x1f\\x7f]*$"
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: -1000000
+            maximum: 1000000
+            default: 25
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: -1000000
+            maximum: 1000000
+            default: 0
+      responses:
+        '200':
+          description: Paginated transactions
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransactionPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+    post:
+      summary: Record a payment transaction and allocate to obligations
+      operationId: recordPayment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordPaymentInput'
+      responses:
+        '201':
+          description: Recorded transaction
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Transaction'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/payments/transactions/{id}/void:
+    post:
+      summary: Void a recorded payment transaction preserving history
+      operationId: voidTransaction
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                reason:
+                  type: string
+                  maxLength: 2000
+                  default: ''
+      responses:
+        '200':
+          description: Voided transaction
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Transaction'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+components:
+  parameters:
+    ResourceId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+        pattern: "^[^\\x00-\\x1f\\x7f/]+$"
+  responses:
+    BadRequest:
+      description: Validation or request error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorBody'
+    Forbidden:
+      description: Cross-origin or cross-site state-changing request blocked
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorBody'
+    UnsupportedMediaType:
+      description: Request Content-Type must be application/json
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorBody'
+    PayloadTooLarge:
+      description: Request body exceeds maximum allowed size
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiErrorBody"
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorBody'
+    Conflict:
+      description: Request conflicts with current resource ownership or state
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorBody'
+  schemas:
+    ThemeResponse:
+      type: object
+      required: [theme]
+      properties:
+        theme:
+          type: string
+          enum: [dark, light]
+    AppInfo:
+      type: object
+      required: [name, version, schemaVersion, databasePath, theme]
+      properties:
+        name:
+          type: string
+        version:
+          type: string
+        schemaVersion:
+          type: integer
+        databasePath:
+          type: string
+        theme:
+          type: string
+          enum: [dark, light]
+    ClientInput:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 160
+          pattern: "^[^\\x00-\\x1f\\x7f]*[^\\s\\x00-\\x1f\\x7f][^\\x00-\\x1f\\x7f]*$"
+        contactName:
+          type: string
+          maxLength: 160
+          pattern: "^[^\\x00-\\x1f\\x7f]*$"
+          default: ''
+        email:
+          type: string
+          maxLength: 254
+          pattern: "^$|^[^\\s<>@\\x00-\\x1f\\x7f]+@[^\\s<>@.\\x00-\\x1f\\x7f]+(\\.[^\\s<>@.\\x00-\\x1f\\x7f]+)+$"
+          default: ""
+        phone:
+          type: string
+          maxLength: 40
+          default: ''
+        notes:
+          type: string
+          maxLength: 2000
+          default: ''
+    Client:
+      type: object
+      required: [id, name, contactName, email, phone, notes, status, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        contactName:
+          type: string
+        email:
+          type: string
+        phone:
+          type: string
+        notes:
+          type: string
+        status:
+          type: string
+          enum: [active, archived]
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    ClientPage:
+      type: object
+      required: [items, total, limit, offset]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Client'
+        total:
+          type: integer
+        limit:
+          type: integer
+        offset:
+          type: integer
+    ServiceCreateInput:
+      type: object
+      additionalProperties: false
+      required: [clientId, name]
+      properties:
+        clientId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: "^[^\\x00-\\x1f\\x7f]*[^\\s\\x00-\\x1f\\x7f][^\\x00-\\x1f\\x7f]*$"
+        name:
+          type: string
+          minLength: 1
+          maxLength: 160
+          pattern: "^[^\\x00-\\x1f\\x7f]*[^\\s\\x00-\\x1f\\x7f][^\\x00-\\x1f\\x7f]*$"
+        description:
+          type: string
+          maxLength: 2000
+          default: ''
+    ServiceUpdateInput:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        clientId:
+          type: string
+          maxLength: 128
+        name:
+          type: string
+          minLength: 1
+          maxLength: 160
+          pattern: "^[^\\x00-\\x1f\\x7f]*[^\\s\\x00-\\x1f\\x7f][^\\x00-\\x1f\\x7f]*$"
+        description:
+          type: string
+          maxLength: 2000
+          default: ''
+    Service:
+      type: object
+      required: [id, clientId, name, description, status, restrictionReason, restrictedAt, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+        clientId:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        status:
+          type: string
+          enum: [active, restricted, inactive]
+        restrictionReason:
+          type: string
+        restrictedAt:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    ServicePage:
+      type: object
+      required: [items, total, limit, offset]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Service'
+        total:
+          type: integer
+        limit:
+          type: integer
+        offset:
+          type: integer
+    ApiErrorBody:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+    AgreementInput:
+      oneOf:
+        - $ref: '#/components/schemas/AgreementStandardInput'
+        - $ref: '#/components/schemas/AgreementCustomInput'
+    AgreementStandardInput:
+      type: object
+      additionalProperties: false
+      required: [clientId, title, amountPaise, billingInterval, startDate]
+      properties:
+        clientId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: "^[^\\x00-\\x1f\\x7f]*[^\\s\\x00-\\x1f\\x7f][^\\x00-\\x1f\\x7f]*$"
+        serviceId:
+          type: string
+          maxLength: 128
+          pattern: "^[^\\x00-\\x1f\\x7f]*$"
+          nullable: true
+        title:
+          type: string
+          minLength: 1
+          maxLength: 160
+          pattern: "^[^\\x00-\\x1f\\x7f]*[^\\s\\x00-\\x1f\\x7f][^\\x00-\\x1f\\x7f]*$"
+        amountPaise:
+          type: integer
+          minimum: 1
+          maximum: 999999999999
+        billingInterval:
+          type: string
+          enum: [one_time, weekly, monthly, quarterly, every_4_months, yearly]
+        intervalDays:
+          type: integer
+          nullable: true
+          enum: [null]
+        startDate:
+          type: string
+          pattern: "^(?:(?:19[7-9][0-9]|20[0-9][0-9]|2100)-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12][0-9]|3[01])|(?:0[469]|11)-(?:0[1-9]|[12][0-9]|30)|02-(?:0[1-9]|1[0-9]|2[0-8]))|(?:19(?:7[26]|8[048]|9[26])|20(?:[02468][048]|[13579][26]))-02-29)$"
+        endDate:
+          type: string
+          pattern: "^$|^(?:(?:19[7-9][0-9]|20[0-9][0-9]|2100)-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12][0-9]|3[01])|(?:0[469]|11)-(?:0[1-9]|[12][0-9]|30)|02-(?:0[1-9]|1[0-9]|2[0-8]))|(?:19(?:7[26]|8[048]|9[26])|20(?:[02468][048]|[13579][26]))-02-29)$"
+          default: ""
+        notes:
+          type: string
+          maxLength: 2000
+          default: ''
+        generateCount:
+          type: integer
+          minimum: 0
+          maximum: 24
+          default: 1
+    AgreementCustomInput:
+      type: object
+      additionalProperties: false
+      required: [clientId, title, amountPaise, billingInterval, intervalDays, startDate]
+      properties:
+        clientId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: "^[^\\x00-\\x1f\\x7f]*[^\\s\\x00-\\x1f\\x7f][^\\x00-\\x1f\\x7f]*$"
+        serviceId:
+          type: string
+          maxLength: 128
+          pattern: "^[^\\x00-\\x1f\\x7f]*$"
+          nullable: true
+        title:
+          type: string
+          minLength: 1
+          maxLength: 160
+          pattern: "^[^\\x00-\\x1f\\x7f]*[^\\s\\x00-\\x1f\\x7f][^\\x00-\\x1f\\x7f]*$"
+        amountPaise:
+          type: integer
+          minimum: 1
+          maximum: 999999999999
+        billingInterval:
+          type: string
+          enum: [custom]
+        intervalDays:
+          type: integer
+          minimum: 1
+          maximum: 3650
+        startDate:
+          type: string
+          pattern: "^(?:(?:19[7-9][0-9]|20[0-9][0-9]|2100)-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12][0-9]|3[01])|(?:0[469]|11)-(?:0[1-9]|[12][0-9]|30)|02-(?:0[1-9]|1[0-9]|2[0-8]))|(?:19(?:7[26]|8[048]|9[26])|20(?:[02468][048]|[13579][26]))-02-29)$"
+        endDate:
+          type: string
+          pattern: "^$|^(?:(?:19[7-9][0-9]|20[0-9][0-9]|2100)-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12][0-9]|3[01])|(?:0[469]|11)-(?:0[1-9]|[12][0-9]|30)|02-(?:0[1-9]|1[0-9]|2[0-8]))|(?:19(?:7[26]|8[048]|9[26])|20(?:[02468][048]|[13579][26]))-02-29)$"
+          default: ""
+        notes:
+          type: string
+          maxLength: 2000
+          default: ''
+        generateCount:
+          type: integer
+          minimum: 0
+          maximum: 24
+          default: 1
+    Agreement:
+      type: object
+      required: [id, clientId, clientName, serviceId, serviceName, title, amountPaise, billingInterval, intervalDays, startDate, endDate, status, notes, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+        clientId:
+          type: string
+        clientName:
+          type: string
+        serviceId:
+          type: string
+          maxLength: 128
+          nullable: true
+        serviceName:
+          type: string
+        title:
+          type: string
+        amountPaise:
+          type: integer
+        billingInterval:
+          type: string
+        intervalDays:
+          type: integer
+          nullable: true
+        startDate:
+          type: string
+        endDate:
+          type: string
+        status:
+          type: string
+          enum: [active, paused, ended]
+        notes:
+          type: string
+        createdAt:
+          type: string
+        updatedAt:
+          type: string
+    AgreementPage:
+      type: object
+      required: [items, total, limit, offset]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Agreement'
+        total:
+          type: integer
+        limit:
+          type: integer
+        offset:
+          type: integer
+    ObligationInput:
+      type: object
+      additionalProperties: false
+      required: [clientId, title, amountPaise, dueDate]
+      properties:
+        clientId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: "^[^\\x00-\\x1f\\x7f]*[^\\s\\x00-\\x1f\\x7f][^\\x00-\\x1f\\x7f]*$"
+        serviceId:
+          type: string
+          maxLength: 128
+          pattern: "^[^\\x00-\\x1f\\x7f]*$"
+          nullable: true
+        title:
+          type: string
+          minLength: 1
+          maxLength: 160
+          pattern: "^[^\\x00-\\x1f\\x7f]*[^\\s\\x00-\\x1f\\x7f][^\\x00-\\x1f\\x7f]*$"
+        amountPaise:
+          type: integer
+          minimum: 1
+          maximum: 999999999999
+        dueDate:
+          type: string
+          pattern: "^(?:(?:19[7-9][0-9]|20[0-9][0-9]|2100)-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12][0-9]|3[01])|(?:0[469]|11)-(?:0[1-9]|[12][0-9]|30)|02-(?:0[1-9]|1[0-9]|2[0-8]))|(?:19(?:7[26]|8[048]|9[26])|20(?:[02468][048]|[13579][26]))-02-29)$"
+        notes:
+          type: string
+          maxLength: 2000
+          default: ''
+    Obligation:
+      type: object
+      required: [id, clientId, clientName, serviceId, serviceName, agreementId, title, amountPaise, paidPaise, outstandingPaise, originalDueDate, dueDate, overdueDays, status, notes, extensionCount, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+        clientId:
+          type: string
+        clientName:
+          type: string
+        serviceId:
+          type: string
+          maxLength: 128
+          nullable: true
+        serviceName:
+          type: string
+        agreementId:
+          type: string
+          nullable: true
+        title:
+          type: string
+        amountPaise:
+          type: integer
+        paidPaise:
+          type: integer
+        outstandingPaise:
+          type: integer
+        originalDueDate:
+          type: string
+        dueDate:
+          type: string
+        overdueDays:
+          type: integer
+        status:
+          type: string
+          enum: [pending, partial, paid, void]
+        notes:
+          type: string
+        extensionCount:
+          type: integer
+        createdAt:
+          type: string
+        updatedAt:
+          type: string
+    ObligationPage:
+      type: object
+      required: [items, total, limit, offset]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Obligation'
+        total:
+          type: integer
+        limit:
+          type: integer
+        offset:
+          type: integer
+    RecordPaymentInput:
+      type: object
+      additionalProperties: false
+      required: [clientId, amountPaise, method, paidOn, allocations]
+      properties:
+        clientId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: "^[^\\x00-\\x1f\\x7f]*[^\\s\\x00-\\x1f\\x7f][^\\x00-\\x1f\\x7f]*$"
+        amountPaise:
+          type: integer
+          minimum: 1
+          maximum: 999999999999
+        method:
+          type: string
+          enum: [cash, bank_transfer, upi, card, other]
+        paidOn:
+          type: string
+          pattern: "^(?:(?:19[7-9][0-9]|20[0-9][0-9]|2100)-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12][0-9]|3[01])|(?:0[469]|11)-(?:0[1-9]|[12][0-9]|30)|02-(?:0[1-9]|1[0-9]|2[0-8]))|(?:19(?:7[26]|8[048]|9[26])|20(?:[02468][048]|[13579][26]))-02-29)$"
+        reference:
+          type: string
+          maxLength: 160
+          default: ''
+        notes:
+          type: string
+          maxLength: 2000
+          default: ''
+        allocations:
+          type: array
+          minItems: 1
+          maxItems: 25
+          items:
+            type: object
+            additionalProperties: false
+            required: [obligationId, amountPaise]
+            properties:
+              obligationId:
+                type: string
+                minLength: 1
+                maxLength: 128
+                pattern: "^[^\\x00-\\x1f\\x7f]*[^\\s\\x00-\\x1f\\x7f][^\\x00-\\x1f\\x7f]*$"
+              amountPaise:
+                type: integer
+                minimum: 1
+                maximum: 999999999999
+    Transaction:
+      type: object
+      required: [id, clientId, clientName, amountPaise, method, paidOn, reference, notes, status, voidReason, voidedAt, createdAt]
+      properties:
+        id:
+          type: string
+        clientId:
+          type: string
+        clientName:
+          type: string
+        amountPaise:
+          type: integer
+        method:
+          type: string
+          enum: [cash, bank_transfer, upi, card, other]
+        paidOn:
+          type: string
+        reference:
+          type: string
+        notes:
+          type: string
+        status:
+          type: string
+          enum: [recorded, voided]
+        voidReason:
+          type: string
+        voidedAt:
+          type: string
+        createdAt:
+          type: string
+    TransactionPage:
+      type: object
+      required: [items, total, limit, offset]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Transaction'
+        total:
+          type: integer
+        limit:
+          type: integer
+        offset:
+          type: integer
+    Extension:
+      type: object
+      required: [id, obligationId, previousDueDate, newDueDate, reason, createdAt]
+      properties:
+        id:
+          type: string
+        obligationId:
+          type: string
+        previousDueDate:
+          type: string
+        newDueDate:
+          type: string
+        reason:
+          type: string
+        createdAt:
+          type: string
+    ClientBalanceSummary:
+      type: object
+      required: [clientId, clientName, outstandingPaise, overdueCount]
+      properties:
+        clientId:
+          type: string
+        clientName:
+          type: string
+        outstandingPaise:
+          type: integer
+        overdueCount:
+          type: integer
+    OverviewSummary:
+      type: object
+      required: [asOfDate, dueSoonDays, overdueCount, overduePaise, dueSoonCount, dueSoonPaise, recentReceivedCount, recentReceivedPaise, outstandingPaise, activeClientsCount, overdueObligations, dueSoonObligations, recentTransactions, clientBalances]
+      properties:
+        asOfDate:
+          type: string
+        dueSoonDays:
+          type: integer
+        overdueCount:
+          type: integer
+        overduePaise:
+          type: integer
+        dueSoonCount:
+          type: integer
+        dueSoonPaise:
+          type: integer
+        recentReceivedCount:
+          type: integer
+        recentReceivedPaise:
+          type: integer
+        outstandingPaise:
+          type: integer
+        activeClientsCount:
+          type: integer
+        overdueObligations:
+          type: array
+          items:
+            $ref: '#/components/schemas/Obligation'
+        dueSoonObligations:
+          type: array
+          items:
+            $ref: '#/components/schemas/Obligation'
+        recentTransactions:
+          type: array
+          items:
+            $ref: '#/components/schemas/Transaction'
+        clientBalances:
+          type: array
+          items:
+            $ref: '#/components/schemas/ClientBalanceSummary'

@@ -1,9 +1,12 @@
 import { Hono } from 'hono';
 import type { AppEnv } from './env';
 import { handleAppError } from './middleware/errors';
+import { agreementsRoutes } from './routes/agreements';
 import { appInfoRoutes } from './routes/appInfo';
 import { clientsRoutes } from './routes/clients';
 import { healthRoutes } from './routes/health';
+import { overviewRoutes } from './routes/overview';
+import { paymentsRoutes } from './routes/payments';
 import { servicesRoutes } from './routes/services';
 import { settingsRoutes } from './routes/settings';
 
@@ -18,6 +21,24 @@ const SECURITY_HEADERS: ReadonlyArray<[string, string]> = [
 ];
 
 const REQUEST_ID_RE = /^[a-zA-Z0-9._-]{1,128}$/;
+
+const ROUTE_ALLOWED_METHODS: ReadonlyArray<[RegExp, string]> = [
+  [/^\/api\/health$/, 'GET'],
+  [/^\/api\/app-info$/, 'GET'],
+  [/^\/api\/overview$/, 'GET'],
+  [/^\/api\/settings\/theme$/, 'GET, PUT'],
+  [/^\/api\/clients$/, 'GET, POST'],
+  [/^\/api\/clients\/[^/]+$/, 'GET, PUT'],
+  [/^\/api\/clients\/[^/]+\/status$/, 'PATCH'],
+  [/^\/api\/services$/, 'GET, POST'],
+  [/^\/api\/services\/[^/]+$/, 'PUT'],
+  [/^\/api\/services\/[^/]+\/status$/, 'PATCH'],
+  [/^\/api\/agreements$/, 'GET, POST'],
+  [/^\/api\/payments\/obligations$/, 'GET, POST'],
+  [/^\/api\/payments\/obligations\/[^/]+\/extend$/, 'POST'],
+  [/^\/api\/payments\/transactions$/, 'GET, POST'],
+  [/^\/api\/payments\/transactions\/[^/]+\/void$/, 'POST']
+];
 
 export const app = new Hono<AppEnv>();
 
@@ -35,6 +56,45 @@ app.use('*', async (c, next) => {
   }
 });
 
+const STATE_CHANGING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+function isCrossSiteRequest(reqUrl: string, fetchSiteHeader: string | undefined, originHeader: string | undefined): boolean {
+  const fetchSite = fetchSiteHeader?.trim().toLowerCase() ?? '';
+  if (fetchSite === 'cross-site') {
+    return true;
+  }
+  const rawOrigin = originHeader?.trim() ?? '';
+  if (rawOrigin === '') {
+    return false;
+  }
+  try {
+    return new URL(rawOrigin).origin !== new URL(reqUrl).origin;
+  } catch {
+    return true;
+  }
+}
+
+app.use('/api/*', async (c, next) => {
+  const reqPath = c.req.path;
+  for (const [pattern, allow] of ROUTE_ALLOWED_METHODS) {
+    if (pattern.test(reqPath)) {
+      const allowedList = allow.split(', ');
+      if (!allowedList.includes(c.req.method) && c.req.method !== 'OPTIONS') {
+        c.header('Allow', allow);
+        return c.json({ error: { code: 'METHOD_NOT_ALLOWED', message: 'method not allowed' } }, 405);
+      }
+      break;
+    }
+  }
+  if (
+    STATE_CHANGING_METHODS.has(c.req.method) &&
+    isCrossSiteRequest(c.req.url, c.req.header('Sec-Fetch-Site'), c.req.header('Origin'))
+  ) {
+    return c.json({ error: { code: 'FORBIDDEN', message: 'cross-origin request blocked' } }, 403);
+  }
+  await next();
+});
+
 app.onError(handleAppError);
 
 app.route('/api/health', healthRoutes);
@@ -42,6 +102,9 @@ app.route('/api/app-info', appInfoRoutes);
 app.route('/api/settings', settingsRoutes);
 app.route('/api/clients', clientsRoutes);
 app.route('/api/services', servicesRoutes);
+app.route('/api/agreements', agreementsRoutes);
+app.route('/api/payments', paymentsRoutes);
+app.route('/api/overview', overviewRoutes);
 
 app.all('/api/*', (c) => {
   return c.json({ error: { code: 'NOT_FOUND', message: 'API endpoint not found' } }, 404);

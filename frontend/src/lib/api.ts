@@ -1,35 +1,32 @@
 import type {
+  Agreement,
+  AgreementInput,
+  AgreementPage,
   ApiErrorBody,
   AppInfo,
   Client,
   ClientInput,
   ClientPage,
   ClientStatus,
-  ClientStatusFilter,
+  Extension,
   ListClientsFilter,
   ListServicesFilter,
+  Obligation,
+  ObligationFilter,
+  ObligationInput,
+  ObligationPage,
+  OverviewSummary,
+  RecordPaymentInput,
   Service,
   ServiceInput,
   ServicePage,
   ServiceStatus,
-  ThemeName
+  ThemeName,
+  Transaction,
+  TransactionPage
 } from '../../../shared/types';
 
-export type {
-  AppInfo,
-  Client,
-  ClientInput,
-  ClientPage,
-  ClientStatus,
-  ClientStatusFilter,
-  ListClientsFilter,
-  ListServicesFilter,
-  Service,
-  ServiceInput,
-  ServicePage,
-  ServiceStatus,
-  ThemeName
-};
+export type * from '../../../shared/types';
 
 async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
@@ -144,5 +141,85 @@ export async function setServiceStatus(id: string, status: ServiceStatus, reason
   return apiRequest<Service>(`/api/services/${encodeURIComponent(id)}/status`, {
     method: 'PATCH',
     body: JSON.stringify({ status, reason })
+  });
+}
+
+export async function getOverviewSummary(): Promise<OverviewSummary> {
+  return apiRequest<OverviewSummary>('/api/overview');
+}
+
+export async function listAgreements(clientId = '', limit = 25, offset = 0): Promise<AgreementPage> {
+  const params = new URLSearchParams();
+  if (clientId) params.set('clientId', clientId);
+  if (limit > 0) params.set('limit', String(limit));
+  if (offset > 0) params.set('offset', String(offset));
+  const qs = params.toString();
+  return apiRequest<AgreementPage>(qs ? `/api/agreements?${qs}` : '/api/agreements');
+}
+
+export async function createAgreement(
+  input: AgreementInput
+): Promise<{ agreement: Agreement; generatedObligations: number }> {
+  return apiRequest<{ agreement: Agreement; generatedObligations: number }>('/api/agreements', {
+    method: 'POST',
+    body: JSON.stringify(input)
+  });
+}
+
+export async function listObligations(
+  filter: ObligationFilter = 'all',
+  clientId = '',
+  limit = 25,
+  offset = 0
+): Promise<ObligationPage> {
+  const params = new URLSearchParams();
+  if (filter) params.set('filter', filter);
+  if (clientId) params.set('clientId', clientId);
+  if (limit > 0) params.set('limit', String(limit));
+  if (offset > 0) params.set('offset', String(offset));
+  return apiRequest<ObligationPage>(`/api/payments/obligations?${params.toString()}`);
+}
+
+export async function createObligation(input: ObligationInput): Promise<Obligation> {
+  return apiRequest<Obligation>('/api/payments/obligations', {
+    method: 'POST',
+    body: JSON.stringify(input)
+  });
+}
+
+export async function extendObligation(
+  id: string,
+  newDueDate: string,
+  reason: string
+): Promise<{ obligation: Obligation; extension: Extension }> {
+  return apiRequest<{ obligation: Obligation; extension: Extension }>(
+    `/api/payments/obligations/${encodeURIComponent(id)}/extend`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ newDueDate, reason })
+    }
+  );
+}
+
+export async function listTransactions(clientId = '', limit = 25, offset = 0): Promise<TransactionPage> {
+  const params = new URLSearchParams();
+  if (clientId) params.set('clientId', clientId);
+  if (limit > 0) params.set('limit', String(limit));
+  if (offset > 0) params.set('offset', String(offset));
+  const qs = params.toString();
+  return apiRequest<TransactionPage>(qs ? `/api/payments/transactions?${qs}` : '/api/payments/transactions');
+}
+
+export async function recordPayment(input: RecordPaymentInput): Promise<Transaction> {
+  return apiRequest<Transaction>('/api/payments/transactions', {
+    method: 'POST',
+    body: JSON.stringify(input)
+  });
+}
+
+export async function voidTransaction(id: string, reason: string): Promise<Transaction> {
+  return apiRequest<Transaction>(`/api/payments/transactions/${encodeURIComponent(id)}/void`, {
+    method: 'POST',
+    body: JSON.stringify({ reason })
   });
 }

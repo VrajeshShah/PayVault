@@ -1,5 +1,5 @@
 import type { Client, ClientInput, ClientPage, ListClientsFilter } from '../../shared/types';
-import { escapeLikePattern, generateHexId, normalizePagination, utcNowRFC3339 } from '../lib/db';
+import { generateHexId, normalizePagination, utcNowRFC3339 } from '../lib/db';
 import {
   byteLength,
   isValidBareEmail,
@@ -59,37 +59,82 @@ function validateClientInput(input: ClientInput): ClientInput {
   return { name, contactName, email, phone, notes };
 }
 
-function buildClientsWhere(filter: ListClientsFilter): { clause: string; params: string[] } {
-  const conditions: string[] = [];
-  const params: string[] = [];
+const CLIENT_LIST_QUERIES = {
+  all: {
+    count: 'SELECT COUNT(*) AS total FROM clients',
+    select:
+      'SELECT id, name, contact_name, email, phone, notes, status, created_at, updated_at FROM clients ORDER BY name COLLATE NOCASE, id LIMIT ? OFFSET ?'
+  },
+  status: {
+    count: 'SELECT COUNT(*) AS total FROM clients WHERE status = ?',
+    select:
+      'SELECT id, name, contact_name, email, phone, notes, status, created_at, updated_at FROM clients WHERE status = ? ORDER BY name COLLATE NOCASE, id LIMIT ? OFFSET ?'
+  },
+  search: {
+    count:
+      'SELECT COUNT(*) AS total FROM clients WHERE (instr(lower(name), lower(?)) > 0 OR instr(lower(contact_name), lower(?)) > 0 OR instr(lower(email), lower(?)) > 0)',
+    select:
+      'SELECT id, name, contact_name, email, phone, notes, status, created_at, updated_at FROM clients WHERE (instr(lower(name), lower(?)) > 0 OR instr(lower(contact_name), lower(?)) > 0 OR instr(lower(email), lower(?)) > 0) ORDER BY name COLLATE NOCASE, id LIMIT ? OFFSET ?'
+  },
+  both: {
+    count:
+      'SELECT COUNT(*) AS total FROM clients WHERE status = ? AND (instr(lower(name), lower(?)) > 0 OR instr(lower(contact_name), lower(?)) > 0 OR instr(lower(email), lower(?)) > 0)',
+    select:
+      'SELECT id, name, contact_name, email, phone, notes, status, created_at, updated_at FROM clients WHERE status = ? AND (instr(lower(name), lower(?)) > 0 OR instr(lower(contact_name), lower(?)) > 0 OR instr(lower(email), lower(?)) > 0) ORDER BY name COLLATE NOCASE, id LIMIT ? OFFSET ?'
+  }
+} as const;
 
+function buildClientsQuery(filter: ListClientsFilter): {
+  countSql: string;
+  selectSql: string;
+  params: string[];
+} {
   const status = filter.status.trim();
+  let activeStatus = '';
   if (status !== '' && status !== 'all') {
     if (status !== 'active' && status !== 'archived') {
       throw new AppError(400, 'INVALID_STATUS', 'invalid status: client status filter must be "all", "active", or "archived"');
     }
-    conditions.push('status = ?');
-    params.push(status);
+    activeStatus = status;
   }
 
   const search = validateMaxRunes('search query', filter.search.trim(), MAX_NAME_LEN);
-  if (search !== '') {
-    const pattern = `%${escapeLikePattern(search)}%`;
-    conditions.push(
-      `(name LIKE ? ESCAPE '\\' COLLATE NOCASE OR contact_name LIKE ? ESCAPE '\\' COLLATE NOCASE OR email LIKE ? ESCAPE '\\' COLLATE NOCASE)`
-    );
-    params.push(pattern, pattern, pattern);
-  }
+  const pattern = search;
 
-  return { clause: conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '', params };
+  if (activeStatus !== '' && pattern !== '') {
+    return {
+      countSql: CLIENT_LIST_QUERIES.both.count,
+      selectSql: CLIENT_LIST_QUERIES.both.select,
+      params: [activeStatus, pattern, pattern, pattern]
+    };
+  }
+  if (activeStatus !== '') {
+    return {
+      countSql: CLIENT_LIST_QUERIES.status.count,
+      selectSql: CLIENT_LIST_QUERIES.status.select,
+      params: [activeStatus]
+    };
+  }
+  if (pattern !== '') {
+    return {
+      countSql: CLIENT_LIST_QUERIES.search.count,
+      selectSql: CLIENT_LIST_QUERIES.search.select,
+      params: [pattern, pattern, pattern]
+    };
+  }
+  return {
+    countSql: CLIENT_LIST_QUERIES.all.count,
+    selectSql: CLIENT_LIST_QUERIES.all.select,
+    params: []
+  };
 }
 
 export async function listClients(db: D1Database, filter: ListClientsFilter): Promise<ClientPage> {
   const { limit, offset } = normalizePagination(filter.limit, filter.offset);
-  const { clause, params } = buildClientsWhere(filter);
+  const { countSql, selectSql, params } = buildClientsQuery(filter);
 
   const countRow = await db
-    .prepare(`SELECT COUNT(*) AS total FROM clients ${clause}`)
+    .prepare(countSql)
     .bind(...params)
     .first<{ total: number }>();
   const total = Number(countRow?.total ?? 0);
@@ -98,12 +143,7 @@ export async function listClients(db: D1Database, filter: ListClientsFilter): Pr
   }
 
   const { results } = await db
-    .prepare(
-      `SELECT id, name, contact_name, email, phone, notes, status, created_at, updated_at
-       FROM clients ${clause}
-       ORDER BY name COLLATE NOCASE, id
-       LIMIT ? OFFSET ?`
-    )
+    .prepare(selectSql)
     .bind(...params, limit, offset)
     .all<ClientRow>();
 

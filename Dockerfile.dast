@@ -1,0 +1,36 @@
+# Dev/DAST-only container for RTAM Stage 3.8 live HTTP API testing.
+# Not used for Cloudflare Workers production deployment.
+FROM node:26-trixie-slim
+
+WORKDIR /app
+
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends ca-certificates && \
+    rm -rf /var/lib/apt/lists/*
+
+ENV CI=true \
+    WRANGLER_SEND_METRICS=false \
+    WRANGLER_HIDE_BANNER=true
+
+COPY package.json package-lock.json ./
+RUN npm ci
+
+COPY frontend/package.json frontend/package-lock.json ./frontend/
+RUN npm --prefix frontend ci
+
+COPY tsconfig.json wrangler.jsonc ./
+COPY shared ./shared
+COPY src ./src
+COPY migrations ./migrations
+COPY frontend ./frontend
+
+RUN npm run build && \
+    npx wrangler d1 migrations apply payvault-db --local && \
+    useradd --system --create-home --shell /usr/sbin/nologin appuser && \
+    chown -R appuser:appuser /app
+
+USER appuser
+
+EXPOSE 8787
+
+CMD ["npx", "wrangler", "dev", "--local", "--ip", "0.0.0.0", "--port", "8787", "--show-interactive-dev-session=false"]

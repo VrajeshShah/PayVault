@@ -105,6 +105,14 @@ function makeEnv(db: MockD1): Bindings {
   };
 }
 
+function jsonReq(method: string, body: unknown, extraHeaders?: Record<string, string>): RequestInit {
+  return {
+    method,
+    headers: { 'Content-Type': 'application/json', ...extraHeaders },
+    body: JSON.stringify(body)
+  };
+}
+
 describe('PayVault Worker API (M1 + M2 parity)', () => {
   it('returns health, security headers, correlation ID, and SPA fallback', async () => {
     const env = makeEnv(createMemoryD1());
@@ -123,7 +131,7 @@ describe('PayVault Worker API (M1 + M2 parity)', () => {
 
     const huge = await app.request(
       '/api/clients',
-      { method: 'POST', body: JSON.stringify({ name: 'x'.repeat(70000), contactName: '', email: '', phone: '', notes: '' }) },
+      jsonReq('POST', { name: 'x'.repeat(70000), contactName: '', email: '', phone: '', notes: '' }),
       env
     );
     expect(huge.status).toBe(413);
@@ -131,10 +139,31 @@ describe('PayVault Worker API (M1 + M2 parity)', () => {
 
     const hugeHeader = await app.request(
       '/api/clients',
-      { method: 'POST', headers: { 'Content-Length': '70000' }, body: '{}' },
+      { method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': '70000' }, body: '{}' },
       env
     );
     expect(hugeHeader.status).toBe(413);
+
+    const plainText = await app.request(
+      '/api/clients',
+      { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ name: 'Alice' }) },
+      env
+    );
+    expect(plainText.status).toBe(415);
+
+    const crossOrigin = await app.request(
+      '/api/clients',
+      jsonReq('POST', { name: 'Alice' }, { Origin: 'https://evil.example' }),
+      env
+    );
+    expect(crossOrigin.status).toBe(403);
+
+    const crossSite = await app.request(
+      '/api/clients',
+      jsonReq('POST', { name: 'Alice' }, { 'Sec-Fetch-Site': 'cross-site' }),
+      env
+    );
+    expect(crossSite.status).toBe(403);
 
     const headersFile = readFileSync(fileURLToPath(new URL('../frontend/public/_headers', import.meta.url)), 'utf8');
     expect(headersFile).toContain('Content-Security-Policy:');
@@ -167,20 +196,12 @@ describe('PayVault Worker API (M1 + M2 parity)', () => {
     const themeRes = await app.request('/api/settings/theme', {}, env);
     expect(await themeRes.json()).toEqual({ theme: 'dark' });
 
-    const setLight = await app.request(
-      '/api/settings/theme',
-      { method: 'PUT', body: JSON.stringify({ theme: 'light' }) },
-      env
-    );
+    const setLight = await app.request('/api/settings/theme', jsonReq('PUT', { theme: 'light' }), env);
     expect(setLight.status).toBe(200);
     expect(await setLight.json()).toEqual({ theme: 'light' });
 
     for (const bad of ['system', 'DARK', 'Light', 'dark ', ' light', 'dark\n', '']) {
-      const res = await app.request(
-        '/api/settings/theme',
-        { method: 'PUT', body: JSON.stringify({ theme: bad }) },
-        env
-      );
+      const res = await app.request('/api/settings/theme', jsonReq('PUT', { theme: bad }), env);
       expect(res.status).toBe(400);
       const body = (await res.json()) as { error: { code: string; message: string } };
       expect(body.error.code).toBe('INVALID_THEME');
@@ -197,7 +218,7 @@ describe('PayVault Worker API (M1 + M2 parity)', () => {
 
     const badEmail = await app.request(
       '/api/clients',
-      { method: 'POST', body: JSON.stringify({ name: 'Alice', contactName: '', email: 'Alice <a@b.com>', phone: '', notes: '' }) },
+      jsonReq('POST', { name: 'Alice', contactName: '', email: 'Alice <a@b.com>', phone: '', notes: '' }),
       env
     );
     expect(badEmail.status).toBe(400);
@@ -205,16 +226,13 @@ describe('PayVault Worker API (M1 + M2 parity)', () => {
 
     const createdRes = await app.request(
       '/api/clients',
-      {
-        method: 'POST',
-        body: JSON.stringify({
-          name: '  Special 100%_Name  ',
-          contactName: 'Owner',
-          email: 'owner@example.com',
-          phone: '12345',
-          notes: 'note'
-        })
-      },
+      jsonReq('POST', {
+        name: '  Special 100%_Name  ',
+        contactName: 'Owner',
+        email: 'owner@example.com',
+        phone: '12345',
+        notes: 'note'
+      }),
       env
     );
     expect(createdRes.status).toBe(201);
@@ -225,7 +243,7 @@ describe('PayVault Worker API (M1 + M2 parity)', () => {
 
     await app.request(
       '/api/clients',
-      { method: 'POST', body: JSON.stringify({ name: 'Special 1000XName', contactName: '', email: '', phone: '', notes: '' }) },
+      jsonReq('POST', { name: 'Special 1000XName', contactName: '', email: '', phone: '', notes: '' }),
       env
     );
 
@@ -246,7 +264,7 @@ describe('PayVault Worker API (M1 + M2 parity)', () => {
 
     const archRes = await app.request(
       `/api/clients/${created.id}/status`,
-      { method: 'PATCH', body: JSON.stringify({ status: 'archived' }) },
+      jsonReq('PATCH', { status: 'archived' }),
       env
     );
     expect(archRes.status).toBe(200);
@@ -260,7 +278,7 @@ describe('PayVault Worker API (M1 + M2 parity)', () => {
     const updatedClient = (await (
       await app.request(
         `/api/clients/${created.id}`,
-        { method: 'PUT', body: JSON.stringify({ name: 'Path\\Name', contactName: 'Lead', email: 'lead@example.com', phone: '999', notes: 'upd' }) },
+        jsonReq('PUT', { name: 'Path\\Name', contactName: 'Lead', email: 'lead@example.com', phone: '999', notes: 'upd' }),
         env
       )
     ).json()) as Client;
@@ -302,6 +320,15 @@ describe('PayVault Worker API (M1 + M2 parity)', () => {
 
     const unsafeOffset = await app.request('/api/clients?offset=1e20', {}, env);
     expect(unsafeOffset.status).toBe(400);
+
+    // Long search strings (up to MAX_NAME_LEN) including LIKE wildcards must not trigger SQLite LIKE errors.
+    const longZeroSearch = await app.request(`/api/clients?search=${'0'.repeat(160)}&status=all&limit=25&offset=0`, {}, env);
+    expect(longZeroSearch.status).toBe(200);
+    expect(((await longZeroSearch.json()) as ClientPage).total).toBe(0);
+
+    const longPercentSearch = await app.request(`/api/clients?search=${'%25'.repeat(160)}&status=all`, {}, env);
+    expect(longPercentSearch.status).toBe(200);
+    expect(((await longPercentSearch.json()) as ClientPage).total).toBe(0);
   });
 
   it('enforces service ownership, atomic client existence check, and status reason clearing', async () => {
@@ -310,7 +337,7 @@ describe('PayVault Worker API (M1 + M2 parity)', () => {
 
     const missingCreate = await app.request(
       '/api/services',
-      { method: 'POST', body: JSON.stringify({ clientId: 'missing-id', name: 'Hosting', description: '' }) },
+      jsonReq('POST', { clientId: 'missing-id', name: 'Hosting', description: '' }),
       env
     );
     expect(missingCreate.status).toBe(404);
@@ -322,7 +349,7 @@ describe('PayVault Worker API (M1 + M2 parity)', () => {
     const c1 = (await (
       await app.request(
         '/api/clients',
-        { method: 'POST', body: JSON.stringify({ name: 'Client One', contactName: '', email: '', phone: '', notes: '' }) },
+        jsonReq('POST', { name: 'Client One', contactName: '', email: '', phone: '', notes: '' }),
         env
       )
     ).json()) as Client;
@@ -330,7 +357,7 @@ describe('PayVault Worker API (M1 + M2 parity)', () => {
     const c2 = (await (
       await app.request(
         '/api/clients',
-        { method: 'POST', body: JSON.stringify({ name: 'Client Two', contactName: '', email: '', phone: '', notes: '' }) },
+        jsonReq('POST', { name: 'Client Two', contactName: '', email: '', phone: '', notes: '' }),
         env
       )
     ).json()) as Client;
@@ -338,7 +365,7 @@ describe('PayVault Worker API (M1 + M2 parity)', () => {
     const svc = (await (
       await app.request(
         '/api/services',
-        { method: 'POST', body: JSON.stringify({ clientId: c1.id, name: 'API Hosting', description: 'prod' }) },
+        jsonReq('POST', { clientId: c1.id, name: 'API Hosting', description: 'prod' }),
         env
       )
     ).json()) as Service;
@@ -349,7 +376,7 @@ describe('PayVault Worker API (M1 + M2 parity)', () => {
     const upd = (await (
       await app.request(
         `/api/services/${svc.id}`,
-        { method: 'PUT', body: JSON.stringify({ clientId: c2.id, name: 'API Hosting Pro', description: 'updated' }) },
+        jsonReq('PUT', { clientId: c2.id, name: 'API Hosting Pro', description: 'updated' }),
         env
       )
     ).json()) as Service;
@@ -360,7 +387,7 @@ describe('PayVault Worker API (M1 + M2 parity)', () => {
     const restricted = (await (
       await app.request(
         `/api/services/${svc.id}/status`,
-        { method: 'PATCH', body: JSON.stringify({ status: 'restricted', reason: '  overdue  ' }) },
+        jsonReq('PATCH', { status: 'restricted', reason: '  overdue  ' }),
         env
       )
     ).json()) as Service;
@@ -371,7 +398,7 @@ describe('PayVault Worker API (M1 + M2 parity)', () => {
     const inactivated = (await (
       await app.request(
         `/api/services/${svc.id}/status`,
-        { method: 'PATCH', body: JSON.stringify({ status: 'inactive', reason: 'clear me too' }) },
+        jsonReq('PATCH', { status: 'inactive', reason: 'clear me too' }),
         env
       )
     ).json()) as Service;
@@ -382,7 +409,7 @@ describe('PayVault Worker API (M1 + M2 parity)', () => {
     const reactivated = (await (
       await app.request(
         `/api/services/${svc.id}/status`,
-        { method: 'PATCH', body: JSON.stringify({ status: 'active', reason: 'should clear' }) },
+        jsonReq('PATCH', { status: 'active', reason: 'should clear' }),
         env
       )
     ).json()) as Service;
@@ -392,8 +419,8 @@ describe('PayVault Worker API (M1 + M2 parity)', () => {
 
     // Concurrent distinct-client isolation test (no shared mutable state bleed).
     await Promise.all([
-      app.request('/api/services', { method: 'POST', body: JSON.stringify({ clientId: c1.id, name: 'S-One', description: '' }) }, env),
-      app.request('/api/services', { method: 'POST', body: JSON.stringify({ clientId: c2.id, name: 'S-Two', description: '' }) }, env)
+      app.request('/api/services', jsonReq('POST', { clientId: c1.id, name: 'S-One', description: '' }), env),
+      app.request('/api/services', jsonReq('POST', { clientId: c2.id, name: 'S-Two', description: '' }), env)
     ]);
     const [p1, p2] = await Promise.all([
       app.request(`/api/services?clientId=${c1.id}`, {}, env).then((r) => r.json() as Promise<ServicePage>),
@@ -402,5 +429,19 @@ describe('PayVault Worker API (M1 + M2 parity)', () => {
     expect(p1.items.every((i) => i.clientId === c1.id)).toBe(true);
     expect(p2.items.every((i) => i.clientId === c2.id)).toBe(true);
     expect(p2.items.map((i) => i.name)).toEqual(['S-Two']);
+  });
+
+  it('returns 405 Method Not Allowed with Allow header for unsupported methods on registered API routes', async () => {
+    const env = makeEnv(createMemoryD1());
+    const postHealth = await app.request('/api/health', { method: 'POST' }, env);
+    expect(postHealth.status).toBe(405);
+    expect(postHealth.headers.get('Allow')).toBe('GET');
+
+    const deleteClient = await app.request('/api/clients/abc123', { method: 'DELETE' }, env);
+    expect(deleteClient.status).toBe(405);
+    expect(deleteClient.headers.get('Allow')).toBe('GET, PUT');
+
+    const unknown = await app.request('/api/does-not-exist', { method: 'DELETE' }, env);
+    expect(unknown.status).toBe(404);
   });
 });

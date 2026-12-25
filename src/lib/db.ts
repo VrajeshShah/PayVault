@@ -21,10 +21,6 @@ export function utcNowRFC3339(): string {
   return new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
 }
 
-export function escapeLikePattern(input: string): string {
-  return input.replace(/\\/g, '\\\\').replace(/%/g, '\\%').replace(/_/g, '\\_');
-}
-
 export async function getSchemaVersion(db: D1Database): Promise<number> {
   try {
     const row = await db.prepare('SELECT COALESCE(MAX(id), 0) AS version FROM d1_migrations').first<{ version: number }>();

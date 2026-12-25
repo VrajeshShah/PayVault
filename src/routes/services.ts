@@ -5,19 +5,19 @@ import { DEFAULT_PAGE_LIMIT } from '../lib/db';
 import { parseIntQueryParam, parseJsonBody } from '../lib/validation';
 import { createService, listServices, setServiceStatus, updateService } from '../services/services';
 
-const serviceCreateSchema = z.object({
+const serviceCreateSchema = z.strictObject({
   clientId: z.string(),
   name: z.string(),
   description: z.string().default('')
 });
 
-const serviceUpdateSchema = z.object({
+const serviceUpdateSchema = z.strictObject({
   clientId: z.string().optional(),
   name: z.string(),
   description: z.string().default('')
 });
 
-const serviceStatusSchema = z.object({
+const serviceStatusSchema = z.strictObject({
   status: z.string(),
   reason: z.string().default('')
 });

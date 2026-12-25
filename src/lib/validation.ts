@@ -38,16 +38,24 @@ export function isValidBareEmail(email: string): boolean {
 }
 
 export function validateMaxRunes(field: string, value: string, maxLen: number): string {
+  if (CONTROL_CHAR_RE.test(value) && (field.includes('name') || field === 'title')) {
+    throw new AppError(400, 'INVALID_INPUT', `invalid input: ${field} contains unsupported control characters`);
+  }
   if (runeLength(value) > maxLen) {
     throw new AppError(400, 'INVALID_INPUT', `invalid input: ${field} exceeds ${maxLen} characters`);
   }
   return value;
 }
 
+export const MAX_ID_LEN = 128;
+
 export function requireTrimmedId(raw: string, label: string): string {
   const id = raw.trim();
   if (!id) {
     throw new AppError(400, 'INVALID_INPUT', `invalid input: ${label} is required`);
+  }
+  if (id.length > MAX_ID_LEN || CONTROL_CHAR_RE.test(id)) {
+    throw new AppError(400, 'INVALID_INPUT', `invalid input: ${label} is malformed`);
   }
   return id;
 }
@@ -85,6 +93,11 @@ async function readBodyWithByteLimit(req: Request, maxBytes: number): Promise<st
 }
 
 export async function parseJsonBody<T>(req: Request, schema: z.ZodType<T>, maxBytes = 65536): Promise<T> {
+  const rawContentType = req.headers.get('Content-Type') ?? '';
+  const mediaType = rawContentType.split(';')[0]?.trim().toLowerCase() ?? '';
+  if (mediaType !== 'application/json') {
+    throw new AppError(415, 'UNSUPPORTED_MEDIA_TYPE', 'Content-Type must be application/json');
+  }
   const text = await readBodyWithByteLimit(req, maxBytes);
   let parsed: unknown;
   try {
@@ -110,7 +123,7 @@ export function parseIntQueryParam(raw: string | undefined, fallback: number): n
     throw new AppError(400, 'INVALID_INPUT', 'invalid pagination query parameter');
   }
   const num = Number(trimmed);
-  if (!Number.isSafeInteger(num)) {
+  if (!Number.isSafeInteger(num) || num < -1_000_000 || num > 1_000_000) {
     throw new AppError(400, 'INVALID_INPUT', 'invalid pagination query parameter');
   }
   return num;

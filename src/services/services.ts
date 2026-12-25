@@ -139,12 +139,9 @@ export async function setServiceStatus(
     throw new AppError(400, 'INVALID_STATUS', 'invalid status: service status must be "active", "restricted", or "inactive"');
   }
   const now = utcNowRFC3339();
-  let restrictionReason = '';
-  let restrictedAt = '';
-  if (status === 'restricted') {
-    restrictionReason = validateMaxRunes('restriction reason', rawReason.trim(), MAX_TEXT_LEN);
-    restrictedAt = now;
-  }
+  const cleanReason = validateMaxRunes('restriction reason', rawReason.trim(), MAX_TEXT_LEN);
+  const restrictionReason = status === 'restricted' ? cleanReason : '';
+  const restrictedAt = status === 'restricted' ? now : '';
 
   const row = await db
     .prepare(

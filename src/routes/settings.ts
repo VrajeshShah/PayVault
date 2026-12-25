@@ -4,7 +4,7 @@ import type { AppEnv } from '../env';
 import { parseJsonBody } from '../lib/validation';
 import { getTheme, setTheme } from '../services/settings';
 
-const themeBodySchema = z.object({
+const themeBodySchema = z.strictObject({
   theme: z.string()
 });
 

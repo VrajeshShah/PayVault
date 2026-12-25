@@ -5,7 +5,7 @@ import { DEFAULT_PAGE_LIMIT } from '../lib/db';
 import { parseIntQueryParam, parseJsonBody } from '../lib/validation';
 import { createClient, getClient, listClients, setClientStatus, updateClient } from '../services/clients';
 
-const clientInputSchema = z.object({
+const clientInputSchema = z.strictObject({
   name: z.string(),
   contactName: z.string().default(''),
   email: z.string().default(''),
@@ -13,7 +13,7 @@ const clientInputSchema = z.object({
   notes: z.string().default('')
 });
 
-const clientStatusSchema = z.object({
+const clientStatusSchema = z.strictObject({
   status: z.string()
 });
 
