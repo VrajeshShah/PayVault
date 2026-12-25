@@ -22,7 +22,7 @@ export const clientsRoutes = new Hono<AppEnv>();
 clientsRoutes.get('/', async (c) => {
   const page = await listClients(c.env.DB, {
     search: c.req.query('search') ?? '',
-    status: c.req.query('status') ?? '',
+    status: c.req.query('status') ?? 'all',
     limit: parseIntQueryParam(c.req.query('limit'), DEFAULT_PAGE_LIMIT),
     offset: parseIntQueryParam(c.req.query('offset'), 0)
   });

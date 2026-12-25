@@ -1,15 +1,22 @@
 export type ThemeName = 'dark' | 'light';
-export type ClientStatus = 'active' | 'archived';
-export type ClientStatusFilter = 'all' | ClientStatus;
-export type ServiceStatus = 'active' | 'restricted' | 'inactive';
 
 export interface AppInfo {
   name: string;
   version: string;
   schemaVersion: number;
   databasePath: string;
-  theme: string;
+  theme: ThemeName;
 }
+
+export interface BusinessProfile {
+  businessName: string;
+  payeeName: string;
+  upiId: string;
+  qrImageDataUrl: string;
+}
+
+export type ClientStatus = 'active' | 'archived';
+export type ClientStatusFilter = 'all' | ClientStatus;
 
 export interface Client {
   id: string;
@@ -44,6 +51,8 @@ export interface ClientPage {
   limit: number;
   offset: number;
 }
+
+export type ServiceStatus = 'active' | 'restricted' | 'inactive';
 
 export interface Service {
   id: string;
@@ -83,6 +92,95 @@ export interface ApiErrorBody {
   };
 }
 
+// --- PayVault v0.2.0 Service Catalog, Estimates & Payment Domain ---
+
+export type PeriodType = 'one_time' | '1_month' | '3_months' | '6_months' | '1_year' | 'custom_days';
+export type ServiceBillingType = 'one_time' | 'recurring';
+
+export type CatalogServiceStatus = 'active' | 'archived';
+
+export interface CatalogService {
+  id: string;
+  name: string;
+  description: string;
+  defaultAmountPaise: number;
+  billingType: ServiceBillingType;
+  status: CatalogServiceStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CatalogServiceInput {
+  name: string;
+  description?: string;
+  defaultAmountPaise?: number;
+  billingType?: ServiceBillingType;
+}
+
+export type EstimateStatus = 'draft' | 'sent' | 'approved' | 'declined';
+
+export interface EstimateItem {
+  id: string;
+  estimateId: string;
+  catalogServiceId: string | null;
+  serviceName: string;
+  amountPaise: number;
+  sortOrder: number;
+}
+
+export interface EstimateItemInput {
+  catalogServiceId?: string | null;
+  serviceName: string;
+  amountPaise: number;
+}
+
+export interface Estimate {
+  id: string;
+  estimateNumber: string;
+  clientId: string;
+  clientName: string;
+  clientPhone: string;
+  title: string;
+  billingTerm: PeriodType;
+  customDays: number | null;
+  status: EstimateStatus;
+  totalPaise: number;
+  dueDate: string;
+  notes: string;
+  approvedAt: string;
+  items: EstimateItem[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EstimateInput {
+  clientId: string;
+  title: string;
+  billingTerm: PeriodType;
+  customDays?: number | null;
+  dueDate?: string;
+  notes?: string;
+  items: EstimateItemInput[];
+}
+
+export interface EstimatePage {
+  items: Estimate[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export type ObligationStatus = 'pending' | 'partial' | 'paid' | 'void';
+export type ObligationFilter = 'all' | 'overdue' | 'due_soon' | 'upcoming' | 'partial' | 'paid' | 'void';
+export type PaymentMethod = 'cash' | 'bank_transfer' | 'upi' | 'card' | 'other';
+export type TransactionStatus = 'recorded' | 'voided';
+
+export interface ObligationBreakdownItem {
+  serviceName: string;
+  amountPaise: number;
+}
+
+/** @deprecated Legacy recurring API retained read/write for N-1 deprecation; UI removed in v0.2.0. */
 export type BillingInterval =
   | 'one_time'
   | 'weekly'
@@ -92,12 +190,10 @@ export type BillingInterval =
   | 'yearly'
   | 'custom';
 
+/** @deprecated Legacy recurring API retained for N-1 deprecation; UI removed in v0.2.0. */
 export type AgreementStatus = 'active' | 'paused' | 'ended';
-export type ObligationStatus = 'pending' | 'partial' | 'paid' | 'void';
-export type ObligationFilter = 'all' | 'overdue' | 'due_soon' | 'upcoming' | 'partial' | 'paid' | 'void';
-export type PaymentMethod = 'cash' | 'bank_transfer' | 'upi' | 'card' | 'other';
-export type TransactionStatus = 'recorded' | 'voided';
 
+/** @deprecated Legacy recurring API retained for N-1 deprecation; UI removed in v0.2.0. */
 export interface Agreement {
   id: string;
   clientId: string;
@@ -116,6 +212,7 @@ export interface Agreement {
   updatedAt: string;
 }
 
+/** @deprecated Legacy recurring API retained for N-1 deprecation; UI removed in v0.2.0. */
 export interface AgreementInput {
   clientId: string;
   serviceId?: string | null;
@@ -129,6 +226,7 @@ export interface AgreementInput {
   generateCount?: number;
 }
 
+/** @deprecated Legacy recurring API retained for N-1 deprecation; UI removed in v0.2.0. */
 export interface AgreementPage {
   items: Agreement[];
   total: number;
@@ -140,9 +238,13 @@ export interface Obligation {
   id: string;
   clientId: string;
   clientName: string;
+  clientPhone: string;
   serviceId: string | null;
   serviceName: string;
+  /** @deprecated Legacy FK retained for N-1 compatibility; always null for decoupled v0.2.0 payments. */
   agreementId: string | null;
+  estimateId: string | null;
+  estimateNumber: string;
   title: string;
   amountPaise: number;
   paidPaise: number;
@@ -153,6 +255,8 @@ export interface Obligation {
   status: ObligationStatus;
   notes: string;
   extensionCount: number;
+  periodTags: string[];
+  breakdown: ObligationBreakdownItem[];
   createdAt: string;
   updatedAt: string;
 }
@@ -160,9 +264,11 @@ export interface Obligation {
 export interface ObligationInput {
   clientId: string;
   serviceId?: string | null;
+  estimateId?: string | null;
   title: string;
   amountPaise: number;
   dueDate: string;
+  periodTags?: string[];
   notes?: string;
 }
 
@@ -171,6 +277,21 @@ export interface ObligationPage {
   total: number;
   limit: number;
   offset: number;
+}
+
+export interface PaymentAllocationInput {
+  obligationId: string;
+  amountPaise: number;
+}
+
+export interface RecordPaymentInput {
+  clientId: string;
+  amountPaise: number;
+  method: PaymentMethod;
+  paidOn: string;
+  reference?: string;
+  notes?: string;
+  allocations: PaymentAllocationInput[];
 }
 
 export interface Transaction {
@@ -186,21 +307,6 @@ export interface Transaction {
   voidReason: string;
   voidedAt: string;
   createdAt: string;
-}
-
-export interface AllocationInput {
-  obligationId: string;
-  amountPaise: number;
-}
-
-export interface RecordPaymentInput {
-  clientId: string;
-  amountPaise: number;
-  method: PaymentMethod;
-  paidOn: string;
-  reference?: string;
-  notes?: string;
-  allocations: AllocationInput[];
 }
 
 export interface TransactionPage {
@@ -237,6 +343,7 @@ export interface OverviewSummary {
   recentReceivedPaise: number;
   outstandingPaise: number;
   activeClientsCount: number;
+  pendingEstimatesCount: number;
   overdueObligations: Obligation[];
   dueSoonObligations: Obligation[];
   recentTransactions: Transaction[];

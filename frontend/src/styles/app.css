@@ -8,28 +8,28 @@
   default: true;
   color-scheme: dark;
 
-  --color-base-100: #161920;
-  --color-base-200: #0f1115;
-  --color-base-300: #1e222b;
-  --color-base-content: #e6eaf2;
+  --color-base-100: #0f1012;
+  --color-base-200: #08090a;
+  --color-base-300: #181a1f;
+  --color-base-content: #f4f5f8;
 
-  --color-primary: #4c8bf5;
+  --color-primary: #5e6ad2;
   --color-primary-content: #ffffff;
-  --color-secondary: #2a303c;
-  --color-secondary-content: #d6dce8;
-  --color-accent: #4c8bf5;
+  --color-secondary: #1e2026;
+  --color-secondary-content: #d8dbe4;
+  --color-accent: #717ce0;
   --color-accent-content: #ffffff;
-  --color-neutral: #222731;
-  --color-neutral-content: #c8d0de;
+  --color-neutral: #1a1c21;
+  --color-neutral-content: #c9cdd8;
 
-  --color-info: #4c8bf5;
+  --color-info: #5e6ad2;
   --color-info-content: #ffffff;
-  --color-success: #3fb97a;
-  --color-success-content: #0c1912;
-  --color-warning: #d6a34a;
-  --color-warning-content: #1a1408;
-  --color-error: #e06c6c;
-  --color-error-content: #1c0b0b;
+  --color-success: #46a758;
+  --color-success-content: #09170c;
+  --color-warning: #e5a00d;
+  --color-warning-content: #1a1202;
+  --color-error: #e5484d;
+  --color-error-content: #ffffff;
 
   --radius-selector: 0.375rem;
   --radius-field: 0.375rem;
@@ -44,26 +44,26 @@
   color-scheme: light;
 
   --color-base-100: #ffffff;
-  --color-base-200: #f6f7f9;
-  --color-base-300: #eef0f4;
-  --color-base-content: #1c212b;
+  --color-base-200: #eff1f5;
+  --color-base-300: #e6e9f0;
+  --color-base-content: #111318;
 
-  --color-primary: #2f6feb;
+  --color-primary: #5352ed;
   --color-primary-content: #ffffff;
-  --color-secondary: #e5e8ef;
-  --color-secondary-content: #2b3342;
-  --color-accent: #2f6feb;
+  --color-secondary: #e6e9f0;
+  --color-secondary-content: #242934;
+  --color-accent: #4543d6;
   --color-accent-content: #ffffff;
-  --color-neutral: #f0f2f6;
-  --color-neutral-content: #2b3342;
+  --color-neutral: #ebeef4;
+  --color-neutral-content: #242934;
 
-  --color-info: #2f6feb;
+  --color-info: #5352ed;
   --color-info-content: #ffffff;
-  --color-success: #1f7a4c;
+  --color-success: #18794e;
   --color-success-content: #ffffff;
-  --color-warning: #9a6700;
+  --color-warning: #946200;
   --color-warning-content: #ffffff;
-  --color-error: #c43b3b;
+  --color-error: #cd2b31;
   --color-error-content: #ffffff;
 
   --radius-selector: 0.375rem;
@@ -77,16 +77,23 @@
 :root {
   --pv-bg: var(--color-base-200);
   --pv-surface: var(--color-base-100);
+  --pv-sidebar-bg: var(--color-base-100);
   --pv-surface-subtle: var(--color-base-300);
-  --pv-border: #2a303c;
+  --pv-border: #23252a;
   --pv-text: var(--color-base-content);
-  --pv-text-muted: #959fb1;
+  --pv-text-muted: #8a8f98;
   --pv-focus: var(--color-primary);
+  --pv-shadow: none;
 }
 
 :root[data-theme="light"] {
-  --pv-border: #d8dde6;
-  --pv-text-muted: #5c6677;
+  --pv-bg: #f1f2f6;
+  --pv-surface: #ffffff;
+  --pv-sidebar-bg: #f9fafc;
+  --pv-surface-subtle: #ebeef5;
+  --pv-border: #d8dce5;
+  --pv-text-muted: #586070;
+  --pv-shadow: 0 1px 2px rgba(17, 19, 24, 0.04), 0 0 0 1px rgba(17, 19, 24, 0.02);
 }
 
 @layer base {
@@ -98,12 +105,13 @@
   }
 
   body {
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-    font-size: 14px;
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
+    font-size: 13.5px;
     line-height: 1.5;
     background-color: var(--pv-bg);
     color: var(--pv-text);
     -webkit-font-smoothing: antialiased;
+    letter-spacing: -0.006em;
   }
 
   :focus-visible {
@@ -120,6 +128,7 @@
   background-color: var(--pv-surface);
   border: 1px solid var(--pv-border);
   border-radius: 8px;
+  box-shadow: var(--pv-shadow);
 }
 
 .pv-muted {
@@ -128,4 +137,28 @@
 
 .pv-divider {
   border-color: var(--pv-border);
+}
+
+.divide-y.pv-divider > * {
+  border-top-color: var(--pv-border);
+  border-bottom-color: var(--pv-border);
+}
+
+.btn-outline {
+  border-color: var(--pv-border);
+}
+
+.btn-outline:hover {
+  border-color: var(--color-primary);
+  background-color: var(--pv-surface-subtle);
+  color: var(--pv-text);
+}
+
+.pv-sidebar {
+  background-color: var(--pv-sidebar-bg);
+  border-right: 1px solid var(--pv-border);
+}
+
+.pv-row-hover:hover {
+  background-color: var(--pv-surface-subtle);
 }

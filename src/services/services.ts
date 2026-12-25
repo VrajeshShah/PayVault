@@ -1,6 +1,6 @@
 import type { ListServicesFilter, Service, ServiceInput, ServicePage } from '../../shared/types';
 import { generateHexId, normalizePagination, utcNowRFC3339 } from '../lib/db';
-import { MAX_NAME_LEN, MAX_TEXT_LEN, requireTrimmedId, validateMaxRunes } from '../lib/validation';
+import { assertNoControlChars, MAX_ID_LEN, MAX_NAME_LEN, MAX_TEXT_LEN, requireTrimmedId, validateMaxRunes } from '../lib/validation';
 import { AppError } from '../middleware/errors';
 
 interface ServiceRow {
@@ -107,8 +107,17 @@ export async function createService(db: D1Database, rawInput: ServiceInput): Pro
   };
 }
 
-export async function updateService(db: D1Database, rawId: string, rawInput: Pick<ServiceInput, 'name' | 'description'>): Promise<Service> {
+export async function updateService(db: D1Database, rawId: string, rawInput: { clientId?: string; name: string; description: string }): Promise<Service> {
   const id = requireTrimmedId(rawId, 'service id');
+  if (rawInput.clientId !== undefined) {
+    assertNoControlChars('client id', rawInput.clientId);
+    if (rawInput.clientId.length > MAX_ID_LEN) {
+      throw new AppError(400, 'INVALID_INPUT', 'invalid input: client id is malformed');
+    }
+    if (rawInput.clientId.trim() !== '') {
+      requireTrimmedId(rawInput.clientId, 'client id');
+    }
+  }
   const { name, description } = validateServiceFields(rawInput.name, rawInput.description);
   const now = utcNowRFC3339();
 

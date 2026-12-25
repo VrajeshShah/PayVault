@@ -1,172 +1,130 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { getOverviewSummary, type OverviewSummary } from '../lib/api';
-  import { formatINR, PAYMENT_METHOD_LABELS } from '../lib/format';
+  import { formatDate, formatINR, PAYMENT_METHOD_LABELS } from '../lib/format';
 
+  interface Props {
+    onNavigate?: (page: 'overview' | 'clients' | 'estimates' | 'payments' | 'settings') => void;
+  }
+
+  let { onNavigate }: Props = $props();
   let summary = $state<OverviewSummary | null>(null);
   let loading = $state(true);
-  let errorMessage = $state('');
+  let error = $state('');
 
   async function loadSummary() {
     loading = true;
-    errorMessage = '';
+    error = '';
     try {
       summary = await getOverviewSummary();
     } catch (err) {
-      errorMessage = err instanceof Error && err.message ? err.message : 'Unable to load overview.';
+      error = err instanceof Error ? err.message : 'Unable to load overview summary.';
     } finally {
       loading = false;
     }
   }
 
-  onMount(() => {
-    void loadSummary();
-  });
-
-  const metrics = $derived([
-    {
-      label: 'Overdue',
-      value: summary ? String(summary.overdueCount) : '0',
-      detail:
-        summary && summary.overdueCount > 0
-          ? `${formatINR(summary.overduePaise)} past due`
-          : 'No overdue obligations',
-      tone: 'text-error'
-    },
-    {
-      label: 'Due soon',
-      value: summary ? String(summary.dueSoonCount) : '0',
-      detail:
-        summary && summary.dueSoonCount > 0
-          ? `${formatINR(summary.dueSoonPaise)} within ${summary.dueSoonDays} days`
-          : 'Nothing due shortly',
-      tone: 'text-warning'
-    },
-    {
-      label: 'Recently received',
-      value: summary ? formatINR(summary.recentReceivedPaise) : formatINR(0),
-      detail:
-        summary && summary.recentReceivedCount > 0
-          ? `${summary.recentReceivedCount} payment${summary.recentReceivedCount === 1 ? '' : 's'} (30d)`
-          : 'No payments logged',
-      tone: 'text-success'
-    },
-    {
-      label: 'Outstanding',
-      value: summary ? formatINR(summary.outstandingPaise) : formatINR(0),
-      detail: summary
-        ? `Across ${summary.activeClientsCount} active client${summary.activeClientsCount === 1 ? '' : 's'}`
-        : 'Across active clients',
-      tone: ''
-    }
-  ]);
-
-  const hasAttentionItems = $derived(
-    Boolean(summary && (summary.overdueObligations.length > 0 || summary.dueSoonObligations.length > 0))
-  );
+  onMount(loadSummary);
 </script>
 
 <div class="space-y-6">
-  <header class="flex items-start justify-between gap-4">
+  <header class="flex flex-wrap items-end justify-between gap-3">
     <div>
       <h1 class="text-xl font-semibold tracking-tight">Overview</h1>
-      <p class="mt-1 text-sm pv-muted">A quiet summary of what needs your attention.</p>
+      <p class="mt-0.5 text-xs pv-muted">Pending estimates, payments needing attention, and recent collections.</p>
     </div>
-    <button type="button" class="btn btn-xs btn-outline border pv-divider" onclick={loadSummary} disabled={loading}>
-      {loading ? 'Refreshing...' : 'Refresh'}
-    </button>
-  </header>
-
-  {#if errorMessage}
-    <div role="alert" class="rounded-md border border-error/40 bg-error/10 px-4 py-3 text-sm text-error">
-      {errorMessage}
-    </div>
-  {/if}
-
-  <section
-    aria-label="Payment summary"
-    class="pv-panel grid grid-cols-1 divide-y sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-4 lg:divide-x pv-divider"
-  >
-    {#each metrics as item}
-      <div class="p-4">
-        <p class="text-xs font-medium pv-muted">{item.label}</p>
-        <p class="mt-1.5 text-2xl font-semibold tabular-nums {item.tone}">{item.value}</p>
-        <p class="mt-1 text-xs pv-muted">{item.detail}</p>
-      </div>
-    {/each}
-  </section>
-
-  <section aria-label="Attention queue" class="pv-panel">
-    <div class="border-b pv-divider px-5 py-3.5">
-      <h2 class="text-sm font-semibold">Needs attention</h2>
-    </div>
-
-    {#if loading && !summary}
-      <div class="px-5 py-8 text-center text-sm pv-muted">Loading overview...</div>
-    {:else if !hasAttentionItems}
-      <div class="px-5 py-10 text-center">
-        <p class="text-sm font-medium">Nothing needs attention yet</p>
-        <p class="mt-1 text-sm pv-muted">
-          Overdue payments, upcoming due dates, and clients with outstanding balances will appear here once client records and obligations are added.
-        </p>
-      </div>
-    {:else if summary}
-      <div class="divide-y pv-divider">
-        {#each summary.overdueObligations as item (item.id)}
-          <div class="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
-            <div>
-              <p class="text-sm font-medium">{item.clientName} — {item.title}</p>
-              <p class="text-xs pv-muted tabular-nums">
-                Due {item.dueDate} · {item.overdueDays}d overdue
-              </p>
-            </div>
-            <div class="flex items-center gap-3">
-              <span class="rounded-full border border-error/40 bg-error/10 px-2 py-0.5 text-xs font-medium text-error">
-                Overdue
-              </span>
-              <span class="text-sm font-semibold tabular-nums">{formatINR(item.outstandingPaise)}</span>
-            </div>
-          </div>
-        {/each}
-
-        {#each summary.dueSoonObligations as item (item.id)}
-          <div class="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
-            <div>
-              <p class="text-sm font-medium">{item.clientName} — {item.title}</p>
-              <p class="text-xs pv-muted tabular-nums">Due {item.dueDate}</p>
-            </div>
-            <div class="flex items-center gap-3">
-              <span class="rounded-full border border-warning/40 bg-warning/10 px-2 py-0.5 text-xs font-medium text-warning">
-                Due soon
-              </span>
-              <span class="text-sm font-semibold tabular-nums">{formatINR(item.outstandingPaise)}</span>
-            </div>
-          </div>
-        {/each}
+    {#if onNavigate}
+      <div class="flex gap-2">
+        <button type="button" class="btn btn-xs btn-outline" onclick={() => onNavigate?.('estimates')}>Estimates</button>
+        <button type="button" class="btn btn-xs btn-primary" onclick={() => onNavigate?.('payments')}>Payments</button>
       </div>
     {/if}
-  </section>
+  </header>
 
-  {#if summary && (summary.recentTransactions.length > 0 || summary.clientBalances.length > 0)}
-    <div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
-      <section aria-label="Recently received" class="pv-panel">
-        <div class="border-b pv-divider px-5 py-3.5">
-          <h2 class="text-sm font-semibold">Recent payments</h2>
+  {#if error}
+    <div role="alert" class="rounded-md border border-error/40 bg-error/10 px-3 py-2 text-xs text-error">{error}</div>
+  {/if}
+
+  {#if loading}
+    <div class="pv-panel p-8 text-center text-xs pv-muted">Loading overview...</div>
+  {:else if summary}
+    <section class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div class="pv-panel p-4">
+        <p class="text-[11px] font-medium uppercase tracking-wide pv-muted">Overdue</p>
+        <p class="mt-1.5 text-xl font-semibold tabular-nums {summary.overdueCount > 0 ? 'text-error' : ''}">
+          {formatINR(summary.overduePaise)}
+        </p>
+        <p class="mt-1 text-xs pv-muted tabular-nums">{summary.overdueCount} payment{summary.overdueCount === 1 ? '' : 's'}</p>
+      </div>
+
+      <div class="pv-panel p-4">
+        <p class="text-[11px] font-medium uppercase tracking-wide pv-muted">Due in {summary.dueSoonDays} days</p>
+        <p class="mt-1.5 text-xl font-semibold tabular-nums {summary.dueSoonCount > 0 ? 'text-warning' : ''}">
+          {formatINR(summary.dueSoonPaise)}
+        </p>
+        <p class="mt-1 text-xs pv-muted tabular-nums">{summary.dueSoonCount} payment{summary.dueSoonCount === 1 ? '' : 's'}</p>
+      </div>
+
+      <div class="pv-panel p-4">
+        <p class="text-[11px] font-medium uppercase tracking-wide pv-muted">Total outstanding</p>
+        <p class="mt-1.5 text-xl font-semibold tabular-nums">{formatINR(summary.outstandingPaise)}</p>
+        <p class="mt-1 text-xs pv-muted tabular-nums">{summary.activeClientsCount} active client{summary.activeClientsCount === 1 ? '' : 's'}</p>
+      </div>
+
+      <div class="pv-panel p-4">
+        <p class="text-[11px] font-medium uppercase tracking-wide pv-muted">Open estimates</p>
+        <p class="mt-1.5 text-xl font-semibold tabular-nums">{summary.pendingEstimatesCount}</p>
+        <p class="mt-1 text-xs pv-muted tabular-nums">Received (30d): {formatINR(summary.recentReceivedPaise)}</p>
+      </div>
+    </section>
+
+    <div class="grid gap-4 lg:grid-cols-2">
+      <section class="pv-panel">
+        <div class="flex items-center justify-between border-b pv-divider px-4 py-3">
+          <h2 class="text-[13px] font-semibold">Needs attention</h2>
+          <span class="text-[11px] pv-muted tabular-nums">As of {formatDate(summary.asOfDate)}</span>
+        </div>
+        {#if summary.overdueObligations.length === 0 && summary.dueSoonObligations.length === 0}
+          <div class="p-6 text-center text-xs pv-muted">Nothing needs attention yet.</div>
+        {:else}
+          <div class="divide-y pv-divider">
+            {#each summary.overdueObligations as item (item.id)}
+              <div class="flex items-center justify-between gap-3 px-4 py-2.5 text-xs">
+                <div class="min-w-0">
+                  <p class="font-medium truncate">{item.title}</p>
+                  <p class="pv-muted truncate">{item.clientName} · <span class="text-error tabular-nums">{item.overdueDays}d overdue</span></p>
+                </div>
+                <span class="shrink-0 font-semibold tabular-nums">{formatINR(item.outstandingPaise)}</span>
+              </div>
+            {/each}
+            {#each summary.dueSoonObligations as item (item.id)}
+              <div class="flex items-center justify-between gap-3 px-4 py-2.5 text-xs">
+                <div class="min-w-0">
+                  <p class="font-medium truncate">{item.title}</p>
+                  <p class="pv-muted truncate">{item.clientName} · Due {formatDate(item.dueDate)}</p>
+                </div>
+                <span class="shrink-0 font-semibold tabular-nums">{formatINR(item.outstandingPaise)}</span>
+              </div>
+            {/each}
+          </div>
+        {/if}
+      </section>
+
+      <section class="pv-panel">
+        <div class="border-b pv-divider px-4 py-3">
+          <h2 class="text-[13px] font-semibold">Recent payments</h2>
         </div>
         {#if summary.recentTransactions.length === 0}
-          <p class="px-5 py-6 text-sm pv-muted">No payments recorded yet.</p>
+          <div class="p-6 text-center text-xs pv-muted">No recorded payments yet.</div>
         {:else}
           <div class="divide-y pv-divider">
             {#each summary.recentTransactions as tx (tx.id)}
-              <div class="flex items-center justify-between gap-3 px-5 py-3">
-                <div>
-                  <p class="text-sm font-medium">{tx.clientName}</p>
-                  <p class="text-xs pv-muted tabular-nums">
-                    {tx.paidOn} · {PAYMENT_METHOD_LABELS[tx.method] ?? tx.method}
-                    {#if tx.status === 'voided'} · Voided{/if}
-                  </p>
+              <div class="flex items-center justify-between gap-3 px-4 py-2.5 text-xs">
+                <div class="min-w-0">
+                  <p class="font-medium truncate">{tx.clientName}</p>
+                  <p class="pv-muted tabular-nums">{formatDate(tx.paidOn)} · {PAYMENT_METHOD_LABELS[tx.method]}</p>
                 </div>
-                <span class="text-sm font-semibold tabular-nums {tx.status === 'voided' ? 'pv-muted line-through' : 'text-success'}">
+                <span class="shrink-0 font-semibold tabular-nums {tx.status === 'voided' ? 'line-through pv-muted' : 'text-success'}">
                   {formatINR(tx.amountPaise)}
                 </span>
               </div>
@@ -174,29 +132,27 @@
           </div>
         {/if}
       </section>
-
-      <section aria-label="Client balances" class="pv-panel">
-        <div class="border-b pv-divider px-5 py-3.5">
-          <h2 class="text-sm font-semibold">Outstanding by client</h2>
-        </div>
-        {#if summary.clientBalances.length === 0}
-          <p class="px-5 py-6 text-sm pv-muted">All clients are settled.</p>
-        {:else}
-          <div class="divide-y pv-divider">
-            {#each summary.clientBalances as row (row.clientId)}
-              <div class="flex items-center justify-between gap-3 px-5 py-3">
-                <div>
-                  <p class="text-sm font-medium">{row.clientName}</p>
-                  <p class="text-xs pv-muted">
-                    {row.overdueCount > 0 ? `${row.overdueCount} overdue` : 'Current'}
-                  </p>
-                </div>
-                <span class="text-sm font-semibold tabular-nums">{formatINR(row.outstandingPaise)}</span>
-              </div>
-            {/each}
-          </div>
-        {/if}
-      </section>
     </div>
+
+    {#if summary.clientBalances.length > 0}
+      <section class="pv-panel">
+        <div class="border-b pv-divider px-4 py-3">
+          <h2 class="text-[13px] font-semibold">Client balances</h2>
+        </div>
+        <div class="divide-y pv-divider">
+          {#each summary.clientBalances as bal (bal.clientId)}
+            <div class="flex items-center justify-between gap-3 px-4 py-2.5 text-xs">
+              <div class="min-w-0">
+                <p class="font-medium truncate">{bal.clientName}</p>
+                {#if bal.overdueCount > 0}
+                  <p class="text-error tabular-nums">{bal.overdueCount} overdue</p>
+                {/if}
+              </div>
+              <span class="shrink-0 font-semibold tabular-nums">{formatINR(bal.outstandingPaise)}</span>
+            </div>
+          {/each}
+        </div>
+      </section>
+    {/if}
   {/if}
 </div>

@@ -6,21 +6,15 @@ export const MAX_PHONE_LEN = 40;
 export const MAX_EMAIL_BYTES = 254;
 export const MAX_TEXT_LEN = 2000;
 
-const utf8Encoder = new TextEncoder();
-
 export function runeLength(value: string): number {
   return Array.from(value).length;
-}
-
-export function byteLength(value: string): number {
-  return utf8Encoder.encode(value).length;
 }
 
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
 const DECIMAL_INT_RE = /^-?\d+$/;
 
 export function isValidBareEmail(email: string): boolean {
-  if (byteLength(email) > MAX_EMAIL_BYTES) {
+  if (runeLength(email) > MAX_EMAIL_BYTES) {
     return false;
   }
   if (/[\s<>]/.test(email) || CONTROL_CHAR_RE.test(email)) {
@@ -37,8 +31,14 @@ export function isValidBareEmail(email: string): boolean {
   return true;
 }
 
+export function assertNoControlChars(field: string, raw: string): void {
+  if (CONTROL_CHAR_RE.test(raw)) {
+    throw new AppError(400, 'INVALID_INPUT', `invalid input: ${field} contains unsupported control characters`);
+  }
+}
+
 export function validateMaxRunes(field: string, value: string, maxLen: number): string {
-  if (CONTROL_CHAR_RE.test(value) && (field.includes('name') || field === 'title')) {
+  if (CONTROL_CHAR_RE.test(value) && (field.includes('name') || field === 'title' || field === 'month tag')) {
     throw new AppError(400, 'INVALID_INPUT', `invalid input: ${field} contains unsupported control characters`);
   }
   if (runeLength(value) > maxLen) {

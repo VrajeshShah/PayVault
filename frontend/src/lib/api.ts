@@ -1,13 +1,18 @@
 import type {
-  Agreement,
-  AgreementInput,
-  AgreementPage,
   ApiErrorBody,
   AppInfo,
+  BusinessProfile,
+  CatalogService,
+  CatalogServiceInput,
+  CatalogServiceStatus,
   Client,
   ClientInput,
   ClientPage,
   ClientStatus,
+  Estimate,
+  EstimateInput,
+  EstimatePage,
+  EstimateStatus,
   Extension,
   ListClientsFilter,
   ListServicesFilter,
@@ -65,6 +70,43 @@ export async function setTheme(theme: ThemeName): Promise<void> {
   await apiRequest<{ theme: ThemeName }>('/api/settings/theme', {
     method: 'PUT',
     body: JSON.stringify({ theme })
+  });
+}
+
+export async function getBusinessProfile(): Promise<BusinessProfile> {
+  return apiRequest<BusinessProfile>('/api/settings/business');
+}
+
+export async function saveBusinessProfile(profile: BusinessProfile): Promise<BusinessProfile> {
+  return apiRequest<BusinessProfile>('/api/settings/business', {
+    method: 'PUT',
+    body: JSON.stringify(profile)
+  });
+}
+
+export async function listCatalogServices(status: 'all' | 'active' | 'archived' = 'all'): Promise<CatalogService[]> {
+  const res = await apiRequest<{ items: CatalogService[] }>(`/api/catalog?status=${encodeURIComponent(status)}`);
+  return res.items;
+}
+
+export async function createCatalogService(input: CatalogServiceInput): Promise<CatalogService> {
+  return apiRequest<CatalogService>('/api/catalog', {
+    method: 'POST',
+    body: JSON.stringify(input)
+  });
+}
+
+export async function updateCatalogService(id: string, input: CatalogServiceInput): Promise<CatalogService> {
+  return apiRequest<CatalogService>(`/api/catalog/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    body: JSON.stringify(input)
+  });
+}
+
+export async function setCatalogServiceStatus(id: string, status: CatalogServiceStatus): Promise<CatalogService> {
+  return apiRequest<CatalogService>(`/api/catalog/${encodeURIComponent(id)}/status`, {
+    method: 'PATCH',
+    body: JSON.stringify({ status })
   });
 }
 
@@ -144,26 +186,46 @@ export async function setServiceStatus(id: string, status: ServiceStatus, reason
   });
 }
 
-export async function getOverviewSummary(): Promise<OverviewSummary> {
-  return apiRequest<OverviewSummary>('/api/overview');
-}
-
-export async function listAgreements(clientId = '', limit = 25, offset = 0): Promise<AgreementPage> {
+export async function listEstimates(
+  clientId = '',
+  status: 'all' | EstimateStatus = 'all',
+  limit = 25,
+  offset = 0
+): Promise<EstimatePage> {
   const params = new URLSearchParams();
   if (clientId) params.set('clientId', clientId);
+  if (status) params.set('status', status);
   if (limit > 0) params.set('limit', String(limit));
   if (offset > 0) params.set('offset', String(offset));
-  const qs = params.toString();
-  return apiRequest<AgreementPage>(qs ? `/api/agreements?${qs}` : '/api/agreements');
+  return apiRequest<EstimatePage>(`/api/estimates?${params.toString()}`);
 }
 
-export async function createAgreement(
-  input: AgreementInput
-): Promise<{ agreement: Agreement; generatedObligations: number }> {
-  return apiRequest<{ agreement: Agreement; generatedObligations: number }>('/api/agreements', {
+export async function createEstimate(input: EstimateInput): Promise<Estimate> {
+  return apiRequest<Estimate>('/api/estimates', {
     method: 'POST',
     body: JSON.stringify(input)
   });
+}
+
+export async function updateEstimate(id: string, input: EstimateInput): Promise<Estimate> {
+  return apiRequest<Estimate>(`/api/estimates/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    body: JSON.stringify(input)
+  });
+}
+
+export async function setEstimateStatus(
+  id: string,
+  status: 'draft' | 'sent' | 'approved' | 'declined'
+): Promise<Estimate> {
+  return apiRequest<Estimate>(`/api/estimates/${encodeURIComponent(id)}/status`, {
+    method: 'PATCH',
+    body: JSON.stringify({ status })
+  });
+}
+
+export async function getOverviewSummary(): Promise<OverviewSummary> {
+  return apiRequest<OverviewSummary>('/api/overview');
 }
 
 export async function listObligations(

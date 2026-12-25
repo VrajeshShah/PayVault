@@ -16,9 +16,11 @@ import {
 const obligationInputSchema = z.strictObject({
   clientId: z.string(),
   serviceId: z.string().nullable().optional(),
+  estimateId: z.string().nullable().optional(),
   title: z.string(),
   amountPaise: z.number().int().positive().max(999_999_999_999),
   dueDate: z.string(),
+  periodTags: z.array(z.string().max(40)).max(24).optional().default([]),
   notes: z.string().optional().default('')
 });
 

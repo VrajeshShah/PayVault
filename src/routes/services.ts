@@ -12,7 +12,7 @@ const serviceCreateSchema = z.strictObject({
 });
 
 const serviceUpdateSchema = z.strictObject({
-  clientId: z.string().optional(),
+  clientId: z.string().max(128).optional(),
   name: z.string(),
   description: z.string().default('')
 });

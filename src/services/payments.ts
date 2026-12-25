@@ -2,6 +2,7 @@ import type {
   ClientBalanceSummary,
   Extension,
   Obligation,
+  ObligationBreakdownItem,
   ObligationFilter,
   ObligationInput,
   ObligationPage,
@@ -13,11 +14,11 @@ import type {
   TransactionPage,
   TransactionStatus
 } from '../../shared/types';
+import { addDaysISO, DEFAULT_DUE_SOON_DAYS, diffDaysISO, parseISODate, todayISODate } from '../lib/dates';
 import { generateHexId, normalizePagination, utcNowRFC3339 } from '../lib/db';
-import { addDaysISO, DEFAULT_DUE_SOON_DAYS, diffDaysISO, parseISODate, todayISODate } from '../lib/recurrence';
-import { MAX_NAME_LEN, MAX_TEXT_LEN, requireTrimmedId, validateMaxRunes } from '../lib/validation';
+import { assertClientAndService, validatePositivePaise } from '../lib/money';
+import { assertNoControlChars, MAX_NAME_LEN, MAX_TEXT_LEN, requireTrimmedId, validateMaxRunes } from '../lib/validation';
 import { AppError } from '../middleware/errors';
-import { assertClientAndService, validatePositivePaise } from './agreements';
 
 const VALID_METHODS = new Set<string>(['cash', 'bank_transfer', 'upi', 'card', 'other']);
 const VALID_FILTERS = new Set<string>(['all', 'overdue', 'due_soon', 'upcoming', 'partial', 'paid', 'void']);
@@ -26,9 +27,12 @@ interface ObligationRow {
   id: string;
   client_id: string;
   client_name: string;
+  client_phone: string;
   service_id: string | null;
   service_name: string | null;
   agreement_id: string | null;
+  estimate_id: string | null;
+  estimate_number: string | null;
   title: string;
   amount_paise: number;
   paid_paise: number;
@@ -36,9 +40,16 @@ interface ObligationRow {
   due_date: string;
   status: string;
   notes: string;
+  period_tags: string;
   extension_count: number;
   created_at: string;
   updated_at: string;
+}
+
+interface BreakdownRow {
+  estimate_id: string;
+  service_name: string;
+  amount_paise: number;
 }
 
 interface TransactionRow {
@@ -57,7 +68,7 @@ interface TransactionRow {
 }
 
 const OBLIGATION_BASE_SELECT =
-  "SELECT o.id, o.client_id, c.name AS client_name, o.service_id, s.name AS service_name, o.agreement_id, o.title, o.amount_paise, COALESCE((SELECT SUM(pa.amount_paise) FROM payment_allocations pa JOIN transactions t ON t.id = pa.transaction_id WHERE pa.obligation_id = o.id AND t.status = 'recorded'), 0) AS paid_paise, o.original_due_date, o.due_date, o.status, o.notes, (SELECT COUNT(*) FROM extensions e WHERE e.obligation_id = o.id) AS extension_count, o.created_at, o.updated_at FROM payment_obligations o JOIN clients c ON c.id = o.client_id LEFT JOIN services s ON s.id = o.service_id ";
+  "SELECT o.id, o.client_id, c.name AS client_name, c.phone AS client_phone, o.service_id, s.name AS service_name, o.agreement_id, o.estimate_id, e.estimate_number AS estimate_number, o.title, o.amount_paise, COALESCE((SELECT SUM(pa.amount_paise) FROM payment_allocations pa JOIN transactions t ON t.id = pa.transaction_id WHERE pa.obligation_id = o.id AND t.status = 'recorded'), 0) AS paid_paise, o.original_due_date, o.due_date, o.status, o.notes, o.period_tags, (SELECT COUNT(*) FROM extensions ex WHERE ex.obligation_id = o.id) AS extension_count, o.created_at, o.updated_at FROM payment_obligations o JOIN clients c ON c.id = o.client_id LEFT JOIN services s ON s.id = o.service_id LEFT JOIN estimates e ON e.id = o.estimate_id AND e.client_id = o.client_id ";
 
 const OBLIGATIONS_QUERY: Record<ObligationFilter, { count: string; select: string }> = {
   all: {
@@ -123,6 +134,9 @@ const OBLIGATIONS_BY_CLIENT_QUERY: Record<ObligationFilter, { count: string; sel
 
 const OBLIGATION_BY_ID_SELECT = `${OBLIGATION_BASE_SELECT}WHERE o.id = ?`;
 
+const BREAKDOWN_BATCH_SELECT =
+  'SELECT estimate_id, service_name, amount_paise FROM estimate_items WHERE estimate_id IN (SELECT value FROM json_each(?)) ORDER BY sort_order ASC, id';
+
 const OBLIGATIONS_FOR_PAYMENT_SELECT =
   "SELECT o.id, o.client_id, o.amount_paise, o.status, COALESCE((SELECT SUM(pa.amount_paise) FROM payment_allocations pa JOIN transactions t ON t.id = pa.transaction_id WHERE pa.obligation_id = o.id AND t.status = 'recorded'), 0) AS paid_paise FROM payment_obligations o WHERE o.id IN (SELECT value FROM json_each(?))";
 
@@ -155,7 +169,45 @@ function mapConflictError(err: unknown): never {
   throw err;
 }
 
-function mapObligationRow(row: ObligationRow, asOfDate: string): Obligation {
+function parsePeriodTags(raw: string): string[] {
+  try {
+    const parsed = JSON.parse(raw || '[]');
+    if (Array.isArray(parsed)) {
+      return parsed.filter((item): item is string => typeof item === 'string' && item.trim() !== '');
+    }
+  } catch {
+    // Fallback to empty tags array if stored JSON is malformed.
+  }
+  return [];
+}
+
+function validatePeriodTags(raw: string[] | undefined): string[] {
+  if (!raw || raw.length === 0) {
+    return [];
+  }
+  if (raw.length > 24) {
+    throw new AppError(400, 'INVALID_INPUT', 'invalid input: maximum 24 month tags allowed per payment');
+  }
+  const seen = new Set<string>();
+  const cleaned: string[] = [];
+  for (const tag of raw) {
+    assertNoControlChars('month tag', tag);
+    const clean = validateMaxRunes('month tag', tag.trim(), 40);
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      cleaned.push(clean);
+    }
+  }
+  return cleaned;
+}
+
+function mapObligationRow(
+  row: ObligationRow,
+  asOfDate: string,
+  breakdown: ObligationBreakdownItem[] = []
+): Obligation {
   const amountPaise = Number(row.amount_paise);
   const paidPaise = Number(row.paid_paise);
   const outstandingPaise = row.status === 'void' ? 0 : Math.max(amountPaise - paidPaise, 0);
@@ -166,9 +218,12 @@ function mapObligationRow(row: ObligationRow, asOfDate: string): Obligation {
     id: row.id,
     clientId: row.client_id,
     clientName: row.client_name,
+    clientPhone: row.client_phone ?? '',
     serviceId: row.service_id ?? null,
     serviceName: row.service_name ?? '',
     agreementId: row.agreement_id ?? null,
+    estimateId: row.estimate_id ?? null,
+    estimateNumber: row.estimate_number ?? '',
     title: row.title,
     amountPaise,
     paidPaise,
@@ -179,6 +234,8 @@ function mapObligationRow(row: ObligationRow, asOfDate: string): Obligation {
     status: row.status as ObligationStatus,
     notes: row.notes,
     extensionCount: Number(row.extension_count),
+    periodTags: parsePeriodTags(row.period_tags),
+    breakdown,
     createdAt: row.created_at,
     updatedAt: row.updated_at
   };
@@ -215,10 +272,120 @@ function resolveFilterParams(filter: ObligationFilter, asOfDate: string): string
   return [];
 }
 
+async function loadBreakdownsForRows(
+  db: D1Database,
+  rows: ObligationRow[]
+): Promise<Map<string, ObligationBreakdownItem[]>> {
+  const map = new Map<string, ObligationBreakdownItem[]>();
+  const estimateIds = [
+    ...new Set(
+      rows
+        .filter((r) => Boolean(r.estimate_id) && Boolean(r.estimate_number))
+        .map((r) => r.estimate_id as string)
+    )
+  ];
+  if (estimateIds.length === 0) {
+    return map;
+  }
+  const { results } = await db
+    .prepare(BREAKDOWN_BATCH_SELECT)
+    .bind(JSON.stringify(estimateIds))
+    .all<BreakdownRow>();
+  for (const item of results) {
+    const entry: ObligationBreakdownItem = {
+      serviceName: item.service_name,
+      amountPaise: Number(item.amount_paise)
+    };
+    const existing = map.get(item.estimate_id);
+    if (existing) {
+      existing.push(entry);
+    } else {
+      map.set(item.estimate_id, [entry]);
+    }
+  }
+  return map;
+}
+
+export async function getObligationById(db: D1Database, id: string, asOfDate = todayISODate()): Promise<Obligation> {
+  const row = await db.prepare(OBLIGATION_BY_ID_SELECT).bind(id).first<ObligationRow>();
+  if (!row) {
+    throw new AppError(404, 'NOT_FOUND', 'obligation not found');
+  }
+  const breakdowns = await loadBreakdownsForRows(db, [row]);
+  return mapObligationRow(
+    row,
+    asOfDate,
+    row.estimate_id && row.estimate_number ? (breakdowns.get(row.estimate_id) ?? []) : []
+  );
+}
+
+async function insertObligationWithEstimate(
+  db: D1Database,
+  params: {
+    id: string;
+    clientId: string;
+    serviceId: string | null;
+    estimateId: string;
+    title: string;
+    amountPaise: number;
+    dueDate: string;
+    notes: string;
+    tagsJson: string;
+    now: string;
+  }
+): Promise<void> {
+  const est = await db
+    .prepare('SELECT id, client_id FROM estimates WHERE id = ?')
+    .bind(params.estimateId)
+    .first<{ id: string; client_id: string }>();
+  if (!est) {
+    throw new AppError(404, 'NOT_FOUND', 'estimate not found');
+  }
+  if (est.client_id !== params.clientId) {
+    throw new AppError(409, 'CONFLICT', 'estimate belongs to a different client');
+  }
+  // Atomic ownership-guarded insert avoids TOCTOU race with concurrent updateEstimate.
+  let res: D1Result;
+  try {
+    res = await db
+      .prepare(
+        "INSERT INTO payment_obligations (id, client_id, service_id, agreement_id, estimate_id, title, amount_paise, original_due_date, due_date, status, notes, period_tags, created_at, updated_at) SELECT ?, ?, ?, NULL, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM estimates WHERE id = ? AND client_id = ?)"
+      )
+      .bind(
+        params.id,
+        params.clientId,
+        params.serviceId,
+        params.estimateId,
+        params.title,
+        params.amountPaise,
+        params.dueDate,
+        params.dueDate,
+        params.notes,
+        params.tagsJson,
+        params.now,
+        params.now,
+        params.estimateId,
+        params.clientId
+      )
+      .run();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    if (msg.includes('estimate does not belong to client')) {
+      throw new AppError(409, 'CONFLICT', 'estimate belongs to a different client');
+    }
+    throw err;
+  }
+  if (Number(res.meta?.changes ?? 0) === 0) {
+    throw new AppError(409, 'CONFLICT', 'estimate belongs to a different client');
+  }
+}
+
 export async function createObligation(db: D1Database, input: ObligationInput): Promise<Obligation> {
   const clientId = requireTrimmedId(input.clientId, 'client id');
   const rawServiceId = input.serviceId?.trim() ?? '';
   const serviceId = rawServiceId === '' ? null : requireTrimmedId(rawServiceId, 'service id');
+  const rawEstimateId = input.estimateId?.trim() ?? '';
+  const estimateId = rawEstimateId === '' ? null : requireTrimmedId(rawEstimateId, 'estimate id');
   const title = validateMaxRunes('title', input.title.trim(), MAX_NAME_LEN);
   if (!title) {
     throw new AppError(400, 'INVALID_INPUT', 'invalid input: obligation title is required');
@@ -226,40 +393,37 @@ export async function createObligation(db: D1Database, input: ObligationInput): 
   const amountPaise = validatePositivePaise(input.amountPaise, 'amountPaise');
   const dueDate = input.dueDate.trim();
   parseISODate(dueDate, 'dueDate');
+  const periodTags = validatePeriodTags(input.periodTags);
   const notes = validateMaxRunes('notes', (input.notes ?? '').trim(), MAX_TEXT_LEN);
 
-  const { clientName, serviceName } = await assertClientAndService(db, clientId, serviceId);
+  await assertClientAndService(db, clientId, serviceId);
   const id = generateHexId();
   const now = utcNowRFC3339();
+  const tagsJson = JSON.stringify(periodTags);
 
-  await db
-    .prepare(
-      'INSERT INTO payment_obligations (id, client_id, service_id, agreement_id, title, amount_paise, original_due_date, due_date, status, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-    )
-    .bind(id, clientId, serviceId, null, title, amountPaise, dueDate, dueDate, 'pending', notes, now, now)
-    .run();
-
-  return mapObligationRow(
-    {
+  if (estimateId) {
+    await insertObligationWithEstimate(db, {
       id,
-      client_id: clientId,
-      client_name: clientName,
-      service_id: serviceId,
-      service_name: serviceName,
-      agreement_id: null,
+      clientId,
+      serviceId,
+      estimateId,
       title,
-      amount_paise: amountPaise,
-      paid_paise: 0,
-      original_due_date: dueDate,
-      due_date: dueDate,
-      status: 'pending',
+      amountPaise,
+      dueDate,
       notes,
-      extension_count: 0,
-      created_at: now,
-      updated_at: now
-    },
-    todayISODate()
-  );
+      tagsJson,
+      now
+    });
+  } else {
+    await db
+      .prepare(
+        "INSERT INTO payment_obligations (id, client_id, service_id, agreement_id, estimate_id, title, amount_paise, original_due_date, due_date, status, notes, period_tags, created_at, updated_at) VALUES (?, ?, ?, NULL, NULL, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)"
+      )
+      .bind(id, clientId, serviceId, title, amountPaise, dueDate, dueDate, notes, tagsJson, now, now)
+      .run();
+  }
+
+  return getObligationById(db, id);
 }
 
 export async function listObligations(
@@ -267,10 +431,10 @@ export async function listObligations(
   rawFilter: string,
   clientIdRaw: string,
   limitRaw: number,
-  offsetRaw: number
+  offsetRaw: number,
+  asOfDate = todayISODate()
 ): Promise<ObligationPage> {
   const { limit, offset } = normalizePagination(limitRaw, offsetRaw);
-  const asOfDate = todayISODate();
   const normalizedFilter = (rawFilter.trim() || 'all') as ObligationFilter;
   if (!VALID_FILTERS.has(normalizedFilter)) {
     throw new AppError(400, 'INVALID_INPUT', 'invalid input: unsupported obligation filter');
@@ -286,7 +450,19 @@ export async function listObligations(
     return { items: [], total: 0, limit, offset };
   }
   const { results } = await db.prepare(spec.select).bind(...params, limit, offset).all<ObligationRow>();
-  return { items: results.map((r) => mapObligationRow(r, asOfDate)), total, limit, offset };
+  const breakdowns = await loadBreakdownsForRows(db, results);
+  return {
+    items: results.map((r) =>
+      mapObligationRow(
+        r,
+        asOfDate,
+        r.estimate_id && r.estimate_number ? (breakdowns.get(r.estimate_id) ?? []) : []
+      )
+    ),
+    total,
+    limit,
+    offset
+  };
 }
 
 function validatePaymentInput(input: RecordPaymentInput): {
@@ -380,9 +556,9 @@ export async function recordPayment(db: D1Database, input: RecordPaymentInput): 
   const statements: D1PreparedStatement[] = [
     db
       .prepare(
-        'INSERT INTO transactions (id, client_id, amount_paise, method, paid_on, reference, notes, status, void_reason, voided_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        "INSERT INTO transactions (id, client_id, amount_paise, method, paid_on, reference, notes, status, void_reason, voided_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'recorded', '', '', ?)"
       )
-      .bind(txId, clean.clientId, clean.amountPaise, clean.method, clean.paidOn, clean.reference, clean.notes, 'recorded', '', '', now)
+      .bind(txId, clean.clientId, clean.amountPaise, clean.method, clean.paidOn, clean.reference, clean.notes, now)
   ];
 
   for (const alloc of clean.allocations) {
@@ -481,10 +657,7 @@ export async function extendObligation(
   parseISODate(newDueDate, 'newDueDate');
   const reason = validateMaxRunes('reason', rawReason.trim(), MAX_TEXT_LEN);
 
-  const row = await db
-    .prepare(OBLIGATION_BY_ID_SELECT)
-    .bind(id)
-    .first<ObligationRow>();
+  const row = await db.prepare(OBLIGATION_BY_ID_SELECT).bind(id).first<ObligationRow>();
   if (!row) {
     throw new AppError(404, 'NOT_FOUND', 'obligation not found');
   }
@@ -513,6 +686,7 @@ export async function extendObligation(
     mapConflictError(err);
   }
 
+  const breakdowns = await loadBreakdownsForRows(db, [row]);
   return {
     obligation: mapObligationRow(
       {
@@ -521,7 +695,8 @@ export async function extendObligation(
         extension_count: Number(row.extension_count) + 1,
         updated_at: now
       },
-      todayISODate()
+      todayISODate(),
+      row.estimate_id ? (breakdowns.get(row.estimate_id) ?? []) : []
     ),
     extension: {
       id: extId,
@@ -580,28 +755,30 @@ export async function getOverviewSummary(db: D1Database, now: Date = new Date())
   const dueSoonEnd = addDaysISO(asOfDate, DEFAULT_DUE_SOON_DAYS);
   const recentStart = addDaysISO(asOfDate, -30);
 
-  const [overduePage, dueSoonPage, recentTxRow, clientCountRow, balanceRows, totalsRow, recentTxPage] = await Promise.all([
-    listObligations(db, 'overdue', '', 5, 0),
-    listObligations(db, 'due_soon', '', 5, 0),
-    db
-      .prepare("SELECT COUNT(*) AS cnt, COALESCE(SUM(amount_paise), 0) AS sum_paise FROM transactions WHERE status = 'recorded' AND paid_on >= ? AND paid_on <= ?")
-      .bind(recentStart, asOfDate)
-      .first<{ cnt: number; sum_paise: number }>(),
-    db.prepare("SELECT COUNT(*) AS cnt FROM clients WHERE status = 'active'").first<{ cnt: number }>(),
-    db
-      .prepare(
-        "SELECT o.client_id, c.name AS client_name, SUM(MAX(o.amount_paise - COALESCE((SELECT SUM(pa.amount_paise) FROM payment_allocations pa JOIN transactions t ON t.id = pa.transaction_id WHERE pa.obligation_id = o.id AND t.status = 'recorded'), 0), 0)) AS outstanding_paise, SUM(CASE WHEN o.due_date < ? THEN 1 ELSE 0 END) AS overdue_count FROM payment_obligations o JOIN clients c ON c.id = o.client_id WHERE o.status IN ('pending', 'partial') GROUP BY o.client_id, c.name HAVING outstanding_paise > 0 ORDER BY outstanding_paise DESC LIMIT 10"
-      )
-      .bind(asOfDate)
-      .all<{ client_id: string; client_name: string; outstanding_paise: number; overdue_count: number }>(),
-    db
-      .prepare(
-        "SELECT COALESCE(SUM(CASE WHEN o.due_date < ? THEN MAX(o.amount_paise - COALESCE((SELECT SUM(pa.amount_paise) FROM payment_allocations pa JOIN transactions t ON t.id = pa.transaction_id WHERE pa.obligation_id = o.id AND t.status = 'recorded'), 0), 0) ELSE 0 END), 0) AS overdue_paise, COALESCE(SUM(CASE WHEN o.due_date >= ? AND o.due_date <= ? THEN MAX(o.amount_paise - COALESCE((SELECT SUM(pa.amount_paise) FROM payment_allocations pa JOIN transactions t ON t.id = pa.transaction_id WHERE pa.obligation_id = o.id AND t.status = 'recorded'), 0), 0) ELSE 0 END), 0) AS due_soon_paise, COALESCE(SUM(MAX(o.amount_paise - COALESCE((SELECT SUM(pa.amount_paise) FROM payment_allocations pa JOIN transactions t ON t.id = pa.transaction_id WHERE pa.obligation_id = o.id AND t.status = 'recorded'), 0), 0)), 0) AS outstanding_paise FROM payment_obligations o WHERE o.status IN ('pending', 'partial')"
-      )
-      .bind(asOfDate, asOfDate, dueSoonEnd)
-      .first<{ overdue_paise: number; due_soon_paise: number; outstanding_paise: number }>(),
-    listTransactions(db, '', 5, 0)
-  ]);
+  const [overduePage, dueSoonPage, recentTxRow, clientCountRow, estCountRow, balanceRows, totalsRow, recentTxPage] =
+    await Promise.all([
+      listObligations(db, 'overdue', '', 5, 0, asOfDate),
+      listObligations(db, 'due_soon', '', 5, 0, asOfDate),
+      db
+        .prepare("SELECT COUNT(*) AS cnt, COALESCE(SUM(amount_paise), 0) AS sum_paise FROM transactions WHERE status = 'recorded' AND paid_on >= ? AND paid_on <= ?")
+        .bind(recentStart, asOfDate)
+        .first<{ cnt: number; sum_paise: number }>(),
+      db.prepare("SELECT COUNT(*) AS cnt FROM clients WHERE status = 'active'").first<{ cnt: number }>(),
+      db.prepare("SELECT COUNT(*) AS cnt FROM estimates WHERE status IN ('draft', 'sent', 'approved')").first<{ cnt: number }>(),
+      db
+        .prepare(
+          "SELECT o.client_id, c.name AS client_name, SUM(MAX(o.amount_paise - COALESCE((SELECT SUM(pa.amount_paise) FROM payment_allocations pa JOIN transactions t ON t.id = pa.transaction_id WHERE pa.obligation_id = o.id AND t.status = 'recorded'), 0), 0)) AS outstanding_paise, SUM(CASE WHEN o.due_date < ? THEN 1 ELSE 0 END) AS overdue_count FROM payment_obligations o JOIN clients c ON c.id = o.client_id WHERE o.status IN ('pending', 'partial') GROUP BY o.client_id, c.name HAVING outstanding_paise > 0 ORDER BY outstanding_paise DESC LIMIT 10"
+        )
+        .bind(asOfDate)
+        .all<{ client_id: string; client_name: string; outstanding_paise: number; overdue_count: number }>(),
+      db
+        .prepare(
+          "SELECT COALESCE(SUM(CASE WHEN o.due_date < ? THEN MAX(o.amount_paise - COALESCE((SELECT SUM(pa.amount_paise) FROM payment_allocations pa JOIN transactions t ON t.id = pa.transaction_id WHERE pa.obligation_id = o.id AND t.status = 'recorded'), 0), 0) ELSE 0 END), 0) AS overdue_paise, COALESCE(SUM(CASE WHEN o.due_date >= ? AND o.due_date <= ? THEN MAX(o.amount_paise - COALESCE((SELECT SUM(pa.amount_paise) FROM payment_allocations pa JOIN transactions t ON t.id = pa.transaction_id WHERE pa.obligation_id = o.id AND t.status = 'recorded'), 0), 0) ELSE 0 END), 0) AS due_soon_paise, COALESCE(SUM(MAX(o.amount_paise - COALESCE((SELECT SUM(pa.amount_paise) FROM payment_allocations pa JOIN transactions t ON t.id = pa.transaction_id WHERE pa.obligation_id = o.id AND t.status = 'recorded'), 0), 0)), 0) AS outstanding_paise FROM payment_obligations o WHERE o.status IN ('pending', 'partial')"
+        )
+        .bind(asOfDate, asOfDate, dueSoonEnd)
+        .first<{ overdue_paise: number; due_soon_paise: number; outstanding_paise: number }>(),
+      listTransactions(db, '', 5, 0)
+    ]);
 
   const clientBalances: ClientBalanceSummary[] = balanceRows.results.map((r) => ({
     clientId: r.client_id,
@@ -621,6 +798,7 @@ export async function getOverviewSummary(db: D1Database, now: Date = new Date())
     recentReceivedPaise: Number(recentTxRow?.sum_paise ?? 0),
     outstandingPaise: Number(totalsRow?.outstanding_paise ?? 0),
     activeClientsCount: Number(clientCountRow?.cnt ?? 0),
+    pendingEstimatesCount: Number(estCountRow?.cnt ?? 0),
     overdueObligations: overduePage.items,
     dueSoonObligations: dueSoonPage.items,
     recentTransactions: recentTxPage.items,

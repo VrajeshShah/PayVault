@@ -201,7 +201,7 @@
           <p class="mt-1 text-sm pv-muted">
             {hasFilters
               ? 'Try clearing your search or selecting a different status filter.'
-              : 'Add your first client to start tracking services and records locally.'}
+              : 'Add your first client to start creating estimates and tracking payments.'}
           </p>
           {#if !hasFilters}
             <button

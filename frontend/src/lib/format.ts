@@ -1,34 +1,15 @@
-import type { BillingInterval, PaymentMethod } from '../../../shared/types';
+import type { PaymentMethod, PeriodType } from './api';
 
-const inrFormatter = new Intl.NumberFormat('en-IN', {
-  style: 'currency',
-  currency: 'INR',
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2
-});
+export const MAX_AMOUNT_PAISE = 999_999_999_999;
 
-export function formatINR(paise: number): string {
-  return inrFormatter.format(paise / 100);
-}
-
-/**
- * Parses a decimal rupee input (e.g. "1500", "1500.5", "1,500.50") into integer paise.
- * Returns null if invalid, non-positive, or has more than 2 decimal places.
- */
-export function parseRupeesToPaise(raw: string): number | null {
-  const cleaned = raw.replace(/,/g, '').trim();
-  const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(cleaned);
-  if (!match) return null;
-  const rupees = Number(match[1]);
-  const frac = (match[2] ?? '').padEnd(2, '0');
-  const paise = rupees * 100 + Number(frac);
-  if (!Number.isSafeInteger(paise) || paise <= 0) return null;
-  return paise;
-}
-
-export function todayISO(): string {
-  return new Date().toISOString().slice(0, 10);
-}
+export const PERIOD_TYPE_LABELS: Record<PeriodType, string> = {
+  one_time: 'One-time',
+  '1_month': '1 month',
+  '3_months': '3 months',
+  '6_months': '6 months',
+  '1_year': '1 year',
+  custom_days: 'Custom days'
+};
 
 export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   cash: 'Cash',
@@ -38,12 +19,70 @@ export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   other: 'Other'
 };
 
-export const BILLING_INTERVAL_LABELS: Record<BillingInterval, string> = {
-  one_time: 'One-time',
-  weekly: 'Weekly',
-  monthly: 'Monthly',
-  quarterly: 'Every 3 months',
-  every_4_months: 'Every 4 months',
-  yearly: 'Yearly',
-  custom: 'Custom days'
-};
+export function formatPeriod(periodType: PeriodType, customDays: number | null, periodLabel = ''): string {
+  const base =
+    periodType === 'custom_days' && customDays
+      ? `Custom (${customDays} days)`
+      : PERIOD_TYPE_LABELS[periodType] ?? periodType;
+  const label = periodLabel.trim();
+  return label ? `${base} · ${label}` : base;
+}
+
+export function formatINR(paise: number): string {
+  const negative = paise < 0;
+  const absPaise = Math.abs(Math.trunc(paise));
+  const rupees = Math.floor(absPaise / 100);
+  const frac = String(absPaise % 100).padStart(2, '0');
+  const formatted = rupees.toLocaleString('en-IN');
+  return `${negative ? '-' : ''}₹${formatted}.${frac}`;
+}
+
+export function paiseToInputString(paise: number): string {
+  const absPaise = Math.abs(Math.trunc(paise));
+  const rupees = Math.floor(absPaise / 100);
+  const frac = String(absPaise % 100).padStart(2, '0');
+  return `${rupees}.${frac}`;
+}
+
+export function parseRupeesToPaise(input: string): number | null {
+  const trimmed = input.trim().replaceAll(',', '');
+  if (!/^\d+(?:\.\d{1,2})?$/.test(trimmed)) {
+    return null;
+  }
+  const [whole, frac = ''] = trimmed.split('.');
+  const paise = Number(whole) * 100 + Number(frac.padEnd(2, '0'));
+  if (!Number.isSafeInteger(paise) || paise <= 0 || paise > MAX_AMOUNT_PAISE) {
+    return null;
+  }
+  return paise;
+}
+
+export function parseOptionalRupeesToPaise(input: string): number | null {
+  const trimmed = input.trim().replaceAll(',', '');
+  if (trimmed === '' || trimmed === '0' || trimmed === '0.0' || trimmed === '0.00') {
+    return 0;
+  }
+  return parseRupeesToPaise(trimmed);
+}
+
+export function todayISO(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function formatDate(iso: string): string {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) {
+    return iso || '—';
+  }
+  const [y, m, d] = iso.split('-').map(Number);
+  const date = new Date(Date.UTC(y, m - 1, d));
+  return date.toLocaleDateString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'UTC'
+  });
+}

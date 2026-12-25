@@ -3,7 +3,9 @@ import type { AppEnv } from './env';
 import { handleAppError } from './middleware/errors';
 import { agreementsRoutes } from './routes/agreements';
 import { appInfoRoutes } from './routes/appInfo';
+import { catalogRoutes } from './routes/catalog';
 import { clientsRoutes } from './routes/clients';
+import { estimatesRoutes } from './routes/estimates';
 import { healthRoutes } from './routes/health';
 import { overviewRoutes } from './routes/overview';
 import { paymentsRoutes } from './routes/payments';
@@ -27,18 +29,47 @@ const ROUTE_ALLOWED_METHODS: ReadonlyArray<[RegExp, string]> = [
   [/^\/api\/app-info$/, 'GET'],
   [/^\/api\/overview$/, 'GET'],
   [/^\/api\/settings\/theme$/, 'GET, PUT'],
+  [/^\/api\/settings\/business$/, 'GET, PUT'],
+  [/^\/api\/catalog$/, 'GET, POST'],
+  [/^\/api\/catalog\/[^/]+$/, 'PUT'],
+  [/^\/api\/catalog\/[^/]+\/status$/, 'PATCH'],
   [/^\/api\/clients$/, 'GET, POST'],
   [/^\/api\/clients\/[^/]+$/, 'GET, PUT'],
   [/^\/api\/clients\/[^/]+\/status$/, 'PATCH'],
   [/^\/api\/services$/, 'GET, POST'],
   [/^\/api\/services\/[^/]+$/, 'PUT'],
   [/^\/api\/services\/[^/]+\/status$/, 'PATCH'],
+  [/^\/api\/estimates$/, 'GET, POST'],
+  [/^\/api\/estimates\/[^/]+$/, 'GET, PUT'],
+  [/^\/api\/estimates\/[^/]+\/status$/, 'PATCH'],
   [/^\/api\/agreements$/, 'GET, POST'],
   [/^\/api\/payments\/obligations$/, 'GET, POST'],
   [/^\/api\/payments\/obligations\/[^/]+\/extend$/, 'POST'],
   [/^\/api\/payments\/transactions$/, 'GET, POST'],
   [/^\/api\/payments\/transactions\/[^/]+\/void$/, 'POST']
 ];
+
+const STATE_CHANGING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+function isCrossSiteRequest(
+  reqUrl: string,
+  fetchSiteHeader: string | undefined,
+  originHeader: string | undefined
+): boolean {
+  const fetchSite = fetchSiteHeader?.trim().toLowerCase() ?? '';
+  if (fetchSite === 'cross-site') {
+    return true;
+  }
+  const rawOrigin = originHeader?.trim() ?? '';
+  if (rawOrigin === '') {
+    return false;
+  }
+  try {
+    return new URL(rawOrigin).origin !== new URL(reqUrl).origin;
+  } catch {
+    return true;
+  }
+}
 
 export const app = new Hono<AppEnv>();
 
@@ -55,24 +86,6 @@ app.use('*', async (c, next) => {
     c.header('Cache-Control', 'no-store');
   }
 });
-
-const STATE_CHANGING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
-
-function isCrossSiteRequest(reqUrl: string, fetchSiteHeader: string | undefined, originHeader: string | undefined): boolean {
-  const fetchSite = fetchSiteHeader?.trim().toLowerCase() ?? '';
-  if (fetchSite === 'cross-site') {
-    return true;
-  }
-  const rawOrigin = originHeader?.trim() ?? '';
-  if (rawOrigin === '') {
-    return false;
-  }
-  try {
-    return new URL(rawOrigin).origin !== new URL(reqUrl).origin;
-  } catch {
-    return true;
-  }
-}
 
 app.use('/api/*', async (c, next) => {
   const reqPath = c.req.path;
@@ -100,8 +113,14 @@ app.onError(handleAppError);
 app.route('/api/health', healthRoutes);
 app.route('/api/app-info', appInfoRoutes);
 app.route('/api/settings', settingsRoutes);
+app.route('/api/catalog', catalogRoutes);
 app.route('/api/clients', clientsRoutes);
 app.route('/api/services', servicesRoutes);
+app.route('/api/estimates', estimatesRoutes);
+app.use('/api/agreements', async (c, next) => {
+  await next();
+  c.header('Deprecation', 'true');
+});
 app.route('/api/agreements', agreementsRoutes);
 app.route('/api/payments', paymentsRoutes);
 app.route('/api/overview', overviewRoutes);

@@ -1,13 +1,13 @@
 import type { Client, ClientInput, ClientPage, ListClientsFilter } from '../../shared/types';
 import { generateHexId, normalizePagination, utcNowRFC3339 } from '../lib/db';
 import {
-  byteLength,
   isValidBareEmail,
   MAX_EMAIL_BYTES,
   MAX_NAME_LEN,
   MAX_PHONE_LEN,
   MAX_TEXT_LEN,
   requireTrimmedId,
+  runeLength,
   validateMaxRunes
 } from '../lib/validation';
 import { AppError } from '../middleware/errors';
@@ -49,7 +49,7 @@ function validateClientInput(input: ClientInput): ClientInput {
   const notes = validateMaxRunes('notes', input.notes.trim(), MAX_TEXT_LEN);
   const email = input.email.trim();
   if (email !== '') {
-    if (byteLength(email) > MAX_EMAIL_BYTES) {
+    if (runeLength(email) > MAX_EMAIL_BYTES) {
       throw new AppError(400, 'INVALID_INPUT', `invalid input: email exceeds ${MAX_EMAIL_BYTES} characters`);
     }
     if (!isValidBareEmail(email)) {
@@ -91,7 +91,7 @@ function buildClientsQuery(filter: ListClientsFilter): {
 } {
   const status = filter.status.trim();
   let activeStatus = '';
-  if (status !== '' && status !== 'all') {
+  if (status !== 'all') {
     if (status !== 'active' && status !== 'archived') {
       throw new AppError(400, 'INVALID_STATUS', 'invalid status: client status filter must be "all", "active", or "archived"');
     }
