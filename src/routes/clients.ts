@@ -3,7 +3,16 @@ import { z } from 'zod';
 import type { AppEnv } from '../env';
 import { DEFAULT_PAGE_LIMIT } from '../lib/db';
 import { parseIntQueryParam, parseJsonBody } from '../lib/validation';
-import { createClient, getClient, listClients, setClientStatus, updateClient } from '../services/clients';
+import {
+  blockClient,
+  createClient,
+  extendClient,
+  getClient,
+  listClients,
+  setClientStatus,
+  unblockClient,
+  updateClient
+} from '../services/clients';
 
 const clientInputSchema = z.strictObject({
   name: z.string(),
@@ -15,6 +24,26 @@ const clientInputSchema = z.strictObject({
 
 const clientStatusSchema = z.strictObject({
   status: z.string()
+});
+
+const blockClientSchema = z.strictObject({
+  reason: z.string().optional().default('')
+});
+
+const unblockClientSchema = z.strictObject({
+  payment: z
+    .strictObject({
+      method: z.enum(['upi', 'cash', 'bank_transfer', 'other']),
+      reference: z.string().optional().default(''),
+      paidOn: z.string().optional(),
+      notes: z.string().optional().default('')
+    })
+    .optional()
+});
+
+const extendClientSchema = z.strictObject({
+  newDueDate: z.string(),
+  reason: z.string().optional().default('')
 });
 
 export const clientsRoutes = new Hono<AppEnv>();
@@ -50,4 +79,22 @@ clientsRoutes.patch('/:id/status', async (c) => {
   const body = await parseJsonBody(c.req.raw, clientStatusSchema);
   const client = await setClientStatus(c.env.DB, c.req.param('id'), body.status);
   return c.json(client);
+});
+
+clientsRoutes.post('/:id/block', async (c) => {
+  const body = await parseJsonBody(c.req.raw, blockClientSchema);
+  const client = await blockClient(c.env.DB, c.req.param('id'), body.reason);
+  return c.json(client);
+});
+
+clientsRoutes.post('/:id/unblock', async (c) => {
+  const body = await parseJsonBody(c.req.raw, unblockClientSchema);
+  const result = await unblockClient(c.env.DB, c.req.param('id'), body);
+  return c.json(result);
+});
+
+clientsRoutes.post('/:id/extend', async (c) => {
+  const body = await parseJsonBody(c.req.raw, extendClientSchema);
+  const result = await extendClient(c.env.DB, c.req.param('id'), body);
+  return c.json(result);
 });

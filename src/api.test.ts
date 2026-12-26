@@ -26,7 +26,14 @@ function createMemoryD1(applyMigrations = true): MockD1 {
     );
   `);
   if (applyMigrations) {
-    for (const file of ['0001_initial_schema.sql', '0002_clients_and_services.sql']) {
+    for (const file of [
+      '0001_initial_schema.sql',
+      '0002_clients_and_services.sql',
+      '0003_payments_mvp.sql',
+      '0004_ledger_integrity_triggers.sql',
+      '0005_catalog_and_estimates.sql',
+      '0006_client_blocking.sql'
+    ]) {
       raw.exec(loadMigration(file));
       raw.prepare('INSERT INTO d1_migrations (name) VALUES (?)').run(file);
     }
@@ -97,7 +104,7 @@ function makeEnv(db: MockD1): Bindings {
   return {
     DB: db,
     APP_ENV: 'test',
-    APP_VERSION: '0.1.0',
+    APP_VERSION: '0.3.0',
     DATABASE_LABEL: 'cloudflare-d1:payvault-db',
     ASSETS: {
       fetch: async () => new Response('<html><body>SPA</body></html>', { status: 200, headers: { 'Content-Type': 'text/html' } })
@@ -187,8 +194,8 @@ describe('PayVault Worker API (M1 + M2 parity)', () => {
     const info = (await infoRes.json()) as AppInfo;
     expect(info).toEqual({
       name: 'PayVault',
-      version: '0.1.0',
-      schemaVersion: 2,
+      version: '0.3.0',
+      schemaVersion: 6,
       databasePath: 'cloudflare-d1:payvault-db',
       theme: 'dark'
     });

@@ -1,4 +1,4 @@
-import type { PaymentMethod, PeriodType } from './api';
+import type { PaymentMethod, PeriodType, UnblockPaymentMethod } from './api';
 
 export const MAX_AMOUNT_PAISE = 999_999_999_999;
 
@@ -18,6 +18,41 @@ export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   card: 'Card',
   other: 'Other'
 };
+
+export const UNBLOCK_PAYMENT_METHODS: ReadonlyArray<UnblockPaymentMethod> = [
+  'upi',
+  'cash',
+  'bank_transfer',
+  'other'
+];
+
+const UNBLOCK_REF_INVISIBLE_OR_CTRL_RE = /[\u0000-\u001f\u007f-\u009f\p{Cf}\u2800\u3164\u115f\u1160\uffa0]/u;
+const HAS_VISIBLE_ALNUM_RE = /[\p{L}\p{N}]/u;
+
+export function validateUnblockReference(method: UnblockPaymentMethod, raw: string): {
+  value: string;
+  error: string;
+} {
+  if (UNBLOCK_REF_INVISIBLE_OR_CTRL_RE.test(raw)) {
+    return {
+      value: '',
+      error: 'Reference number contains unsupported control or invisible characters.'
+    };
+  }
+  const trimmed = raw.trim();
+  if (method === 'cash') {
+    return trimmed === ''
+      ? { value: '', error: '' }
+      : { value: '', error: 'Reference number must be empty for Cash payments.' };
+  }
+  if (trimmed === '' || !HAS_VISIBLE_ALNUM_RE.test(trimmed)) {
+    return {
+      value: '',
+      error: `Reference number is required for ${PAYMENT_METHOD_LABELS[method]} payments.`
+    };
+  }
+  return { value: trimmed, error: '' };
+}
 
 export function formatPeriod(periodType: PeriodType, customDays: number | null, periodLabel = ''): string {
   const base =

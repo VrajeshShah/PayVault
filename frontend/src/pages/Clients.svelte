@@ -16,6 +16,7 @@
   const statusTabs: { value: ClientStatusFilter; label: string }[] = [
     { value: 'all', label: 'All' },
     { value: 'active', label: 'Active' },
+    { value: 'blocked', label: 'Blocked' },
     { value: 'archived', label: 'Archived' }
   ];
 
@@ -235,13 +236,20 @@
                   <td class="px-4 py-3 text-sm pv-muted">{client.contactName || '—'}</td>
                   <td class="px-4 py-3 text-sm pv-muted">{client.email || '—'}</td>
                   <td class="px-4 py-3">
-                    <span
-                      class="inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium {client.status === 'archived'
-                        ? 'pv-divider bg-base-200 pv-muted'
-                        : 'border-success/40 bg-success/10 text-success'}"
-                    >
-                      {client.status === 'archived' ? 'Archived' : 'Active'}
-                    </span>
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      <span
+                        class="inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium {client.status === 'archived'
+                          ? 'pv-divider bg-base-200 pv-muted'
+                          : 'border-success/40 bg-success/10 text-success'}"
+                      >
+                        {client.status === 'archived' ? 'Archived' : 'Active'}
+                      </span>
+                      {#if client.isBlocked}
+                        <span class="inline-flex items-center rounded-full border border-warning/50 bg-warning/15 px-2 py-0.5 text-xs font-medium text-warning">
+                          Blocked
+                        </span>
+                      {/if}
+                    </div>
                   </td>
                   <td class="px-5 py-3 text-right">
                     <button

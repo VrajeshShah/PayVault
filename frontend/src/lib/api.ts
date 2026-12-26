@@ -1,6 +1,7 @@
 import type {
   ApiErrorBody,
   AppInfo,
+  BlockClientInput,
   BusinessProfile,
   CatalogService,
   CatalogServiceInput,
@@ -13,6 +14,8 @@ import type {
   EstimateInput,
   EstimatePage,
   EstimateStatus,
+  ExtendClientInput,
+  ExtendClientResult,
   Extension,
   ListClientsFilter,
   ListServicesFilter,
@@ -28,7 +31,9 @@ import type {
   ServiceStatus,
   ThemeName,
   Transaction,
-  TransactionPage
+  TransactionPage,
+  UnblockClientInput,
+  UnblockClientResult
 } from '../../../shared/types';
 
 export type * from '../../../shared/types';
@@ -150,6 +155,27 @@ export async function setClientStatus(id: string, status: ClientStatus): Promise
   return apiRequest<Client>(`/api/clients/${encodeURIComponent(id)}/status`, {
     method: 'PATCH',
     body: JSON.stringify({ status })
+  });
+}
+
+export async function blockClient(id: string, input: BlockClientInput = {}): Promise<Client> {
+  return apiRequest<Client>(`/api/clients/${encodeURIComponent(id)}/block`, {
+    method: 'POST',
+    body: JSON.stringify(input)
+  });
+}
+
+export async function unblockClient(id: string, input: UnblockClientInput = {}): Promise<UnblockClientResult> {
+  return apiRequest<UnblockClientResult>(`/api/clients/${encodeURIComponent(id)}/unblock`, {
+    method: 'POST',
+    body: JSON.stringify(input)
+  });
+}
+
+export async function extendClient(id: string, input: ExtendClientInput): Promise<ExtendClientResult> {
+  return apiRequest<ExtendClientResult>(`/api/clients/${encodeURIComponent(id)}/extend`, {
+    method: 'POST',
+    body: JSON.stringify(input)
   });
 }
 

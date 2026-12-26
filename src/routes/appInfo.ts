@@ -13,7 +13,7 @@ appInfoRoutes.get('/', async (c) => {
   ]);
   const info: AppInfo = {
     name: 'PayVault',
-    version: c.env.APP_VERSION || '0.1.0',
+    version: c.env.APP_VERSION || '0.3.0',
     schemaVersion,
     databasePath: c.env.DATABASE_LABEL || 'cloudflare-d1:payvault-db',
     theme

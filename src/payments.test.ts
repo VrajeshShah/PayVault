@@ -51,7 +51,8 @@ function createMemoryD1(): MockD1 {
     '0002_clients_and_services.sql',
     '0003_payments_mvp.sql',
     '0004_ledger_integrity_triggers.sql',
-    '0005_catalog_and_estimates.sql'
+    '0005_catalog_and_estimates.sql',
+    '0006_client_blocking.sql'
   ]) {
     raw.exec(loadMigration(file));
     raw.prepare('INSERT INTO d1_migrations (name) VALUES (?)').run(file);
@@ -132,7 +133,7 @@ function makeEnv(db: D1Database): Bindings {
   return {
     DB: db,
     APP_ENV: 'test',
-    APP_VERSION: '0.2.0',
+    APP_VERSION: '0.3.0',
     DATABASE_LABEL: 'cloudflare-d1:payvault-db'
   } as unknown as Bindings;
 }

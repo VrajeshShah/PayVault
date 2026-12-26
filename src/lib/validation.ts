@@ -50,11 +50,12 @@ export function validateMaxRunes(field: string, value: string, maxLen: number): 
 export const MAX_ID_LEN = 128;
 
 export function requireTrimmedId(raw: string, label: string): string {
+  assertNoControlChars(label, raw);
   const id = raw.trim();
   if (!id) {
     throw new AppError(400, 'INVALID_INPUT', `invalid input: ${label} is required`);
   }
-  if (id.length > MAX_ID_LEN || CONTROL_CHAR_RE.test(id)) {
+  if (id.length > MAX_ID_LEN) {
     throw new AppError(400, 'INVALID_INPUT', `invalid input: ${label} is malformed`);
   }
   return id;

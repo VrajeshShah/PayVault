@@ -16,7 +16,8 @@ export interface BusinessProfile {
 }
 
 export type ClientStatus = 'active' | 'archived';
-export type ClientStatusFilter = 'all' | ClientStatus;
+export type ClientStatusFilter = 'all' | ClientStatus | 'blocked';
+export type UnblockPaymentMethod = 'upi' | 'cash' | 'bank_transfer' | 'other';
 
 export interface Client {
   id: string;
@@ -26,8 +27,43 @@ export interface Client {
   phone: string;
   notes: string;
   status: string;
+  isBlocked: boolean;
+  blockedAt: string;
+  blockReason: string;
+  pendingObligationsCount?: number;
+  pendingBalancePaise?: number;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface BlockClientInput {
+  reason?: string;
+}
+
+export interface UnblockClientPaymentInput {
+  method: UnblockPaymentMethod;
+  reference?: string;
+  paidOn?: string;
+  notes?: string;
+}
+
+export interface UnblockClientInput {
+  payment?: UnblockClientPaymentInput;
+}
+
+export interface ExtendClientInput {
+  newDueDate: string;
+  reason?: string;
+}
+
+export interface UnblockClientResult {
+  client: Client;
+  transaction: Transaction | null;
+}
+
+export interface ExtendClientResult {
+  client: Client;
+  extensions: Extension[];
 }
 
 export interface ClientInput {
@@ -171,7 +207,7 @@ export interface EstimatePage {
 }
 
 export type ObligationStatus = 'pending' | 'partial' | 'paid' | 'void';
-export type ObligationFilter = 'all' | 'overdue' | 'due_soon' | 'upcoming' | 'partial' | 'paid' | 'void';
+export type ObligationFilter = 'all' | 'open' | 'overdue' | 'due_soon' | 'upcoming' | 'partial' | 'paid' | 'void';
 export type PaymentMethod = 'cash' | 'bank_transfer' | 'upi' | 'card' | 'other';
 export type TransactionStatus = 'recorded' | 'voided';
 

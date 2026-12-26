@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: PayVault API
-  version: 0.2.0
+  version: 0.3.0
   description: HTTP API for PayVault running on Cloudflare Workers, Hono, and D1.
 servers:
   - url: http://app:8787
@@ -244,7 +244,7 @@ paths:
           in: query
           schema:
             type: string
-            enum: [all, active, archived]
+            enum: [all, active, archived, blocked]
         - name: limit
           in: query
           schema:
@@ -368,6 +368,105 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+  /api/clients/{id}/block:
+    post:
+      summary: Manually block an active client with pending or partial payments
+      operationId: blockClient
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                reason:
+                  type: string
+                  maxLength: 2000
+                  default: ''
+      responses:
+        '200':
+          description: Blocked client
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Client'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+  /api/clients/{id}/unblock:
+    post:
+      summary: Manually unblock a client after paying all pending obligations (or if already paid)
+      operationId: unblockClient
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UnblockClientInput'
+      responses:
+        '200':
+          description: Unblocked client and optional recorded transaction
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UnblockClientResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+  /api/clients/{id}/extend:
+    post:
+      summary: Extend all pending obligations for a blocked client and manually unblock it
+      operationId: extendClient
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExtendClientInput'
+      responses:
+        '200':
+          description: Unblocked client and recorded extension records
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExtendClientResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
         '415':
@@ -742,7 +841,7 @@ paths:
           in: query
           schema:
             type: string
-            enum: [all, overdue, due_soon, upcoming, partial, paid, void]
+            enum: [all, open, overdue, due_soon, upcoming, partial, paid, void]
             default: all
         - name: clientId
           in: query
@@ -1129,7 +1228,7 @@ components:
           default: ''
     Client:
       type: object
-      required: [id, name, contactName, email, phone, notes, status, createdAt, updatedAt]
+      required: [id, name, contactName, email, phone, notes, status, isBlocked, blockedAt, blockReason, createdAt, updatedAt]
       properties:
         id:
           type: string
@@ -1146,12 +1245,99 @@ components:
         status:
           type: string
           enum: [active, archived]
+        isBlocked:
+          type: boolean
+        blockedAt:
+          type: string
+        blockReason:
+          type: string
+        pendingObligationsCount:
+          type: integer
+          minimum: 0
+        pendingBalancePaise:
+          type: integer
+          minimum: 0
         createdAt:
           type: string
           format: date-time
         updatedAt:
           type: string
           format: date-time
+    UnblockClientInput:
+      type: object
+      additionalProperties: false
+      properties:
+        payment:
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [method]
+              properties:
+                method:
+                  type: string
+                  enum: [cash]
+                reference:
+                  type: string
+                  enum: ['']
+                  default: ''
+                paidOn:
+                  type: string
+                  pattern: "^(?:(?:19[7-9][0-9]|20[0-9][0-9]|2100)-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12][0-9]|3[01])|(?:0[469]|11)-(?:0[1-9]|[12][0-9]|30)|02-(?:0[1-9]|1[0-9]|2[0-8]))|(?:19(?:7[26]|8[048]|9[26])|20(?:[02468][048]|[13579][26]))-02-29)$"
+                notes:
+                  type: string
+                  maxLength: 2000
+                  default: ''
+            - type: object
+              additionalProperties: false
+              required: [method, reference]
+              properties:
+                method:
+                  type: string
+                  enum: [upi, bank_transfer, other]
+                reference:
+                  type: string
+                  minLength: 1
+                  maxLength: 160
+                  pattern: "^[^\\x00-\\x1f\\x7f-\\x9f\\u00ad\\u0600-\\u0605\\u061c\\u06dd\\u070f\\u0890-\\u0891\\u08e2\\u115f\\u1160\\u180e\\u200b-\\u200f\\u202a-\\u202e\\u2060-\\u206f\\u2800\\u3164\\ufeff\\uffa0\\ufff9-\\ufffb]*[A-Za-z0-9][^\\x00-\\x1f\\x7f-\\x9f\\u00ad\\u0600-\\u0605\\u061c\\u06dd\\u070f\\u0890-\\u0891\\u08e2\\u115f\\u1160\\u180e\\u200b-\\u200f\\u202a-\\u202e\\u2060-\\u206f\\u2800\\u3164\\ufeff\\uffa0\\ufff9-\\ufffb]*$"
+                paidOn:
+                  type: string
+                  pattern: "^(?:(?:19[7-9][0-9]|20[0-9][0-9]|2100)-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12][0-9]|3[01])|(?:0[469]|11)-(?:0[1-9]|[12][0-9]|30)|02-(?:0[1-9]|1[0-9]|2[0-8]))|(?:19(?:7[26]|8[048]|9[26])|20(?:[02468][048]|[13579][26]))-02-29)$"
+                notes:
+                  type: string
+                  maxLength: 2000
+                  default: ''
+    UnblockClientResult:
+      type: object
+      required: [client, transaction]
+      properties:
+        client:
+          $ref: '#/components/schemas/Client'
+        transaction:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/Transaction'
+    ExtendClientInput:
+      type: object
+      additionalProperties: false
+      required: [newDueDate]
+      properties:
+        newDueDate:
+          type: string
+          pattern: "^(?:(?:19[7-9][0-9]|20[0-9][0-9]|2100)-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12][0-9]|3[01])|(?:0[469]|11)-(?:0[1-9]|[12][0-9]|30)|02-(?:0[1-9]|1[0-9]|2[0-8]))|(?:19(?:7[26]|8[048]|9[26])|20(?:[02468][048]|[13579][26]))-02-29)$"
+        reason:
+          type: string
+          maxLength: 2000
+          default: ''
+    ExtendClientResult:
+      type: object
+      required: [client, extensions]
+      properties:
+        client:
+          $ref: '#/components/schemas/Client'
+        extensions:
+          type: array
+          items:
+            $ref: '#/components/schemas/Extension'
     ClientPage:
       type: object
       required: [items, total, limit, offset]
@@ -1193,6 +1379,7 @@ components:
         clientId:
           type: string
           maxLength: 128
+          pattern: "^[^\\x00-\\x1f\\x7f]*$"
         name:
           type: string
           minLength: 1

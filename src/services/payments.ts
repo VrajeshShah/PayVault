@@ -21,7 +21,7 @@ import { assertNoControlChars, MAX_NAME_LEN, MAX_TEXT_LEN, requireTrimmedId, val
 import { AppError } from '../middleware/errors';
 
 const VALID_METHODS = new Set<string>(['cash', 'bank_transfer', 'upi', 'card', 'other']);
-const VALID_FILTERS = new Set<string>(['all', 'overdue', 'due_soon', 'upcoming', 'partial', 'paid', 'void']);
+const VALID_FILTERS = new Set<string>(['all', 'open', 'overdue', 'due_soon', 'upcoming', 'partial', 'paid', 'void']);
 
 interface ObligationRow {
   id: string;
@@ -75,6 +75,10 @@ const OBLIGATIONS_QUERY: Record<ObligationFilter, { count: string; select: strin
     count: 'SELECT COUNT(*) AS total FROM payment_obligations o',
     select: `${OBLIGATION_BASE_SELECT}ORDER BY o.due_date ASC, o.id LIMIT ? OFFSET ?`
   },
+  open: {
+    count: "SELECT COUNT(*) AS total FROM payment_obligations o WHERE o.status IN ('pending', 'partial')",
+    select: `${OBLIGATION_BASE_SELECT}WHERE o.status IN ('pending', 'partial') ORDER BY o.due_date ASC, o.id LIMIT ? OFFSET ?`
+  },
   overdue: {
     count: "SELECT COUNT(*) AS total FROM payment_obligations o WHERE o.status IN ('pending', 'partial') AND o.due_date < ?",
     select: `${OBLIGATION_BASE_SELECT}WHERE o.status IN ('pending', 'partial') AND o.due_date < ? ORDER BY o.due_date ASC, o.id LIMIT ? OFFSET ?`
@@ -105,6 +109,10 @@ const OBLIGATIONS_BY_CLIENT_QUERY: Record<ObligationFilter, { count: string; sel
   all: {
     count: 'SELECT COUNT(*) AS total FROM payment_obligations o WHERE o.client_id = ?',
     select: `${OBLIGATION_BASE_SELECT}WHERE o.client_id = ? ORDER BY o.due_date ASC, o.id LIMIT ? OFFSET ?`
+  },
+  open: {
+    count: "SELECT COUNT(*) AS total FROM payment_obligations o WHERE o.client_id = ? AND o.status IN ('pending', 'partial')",
+    select: `${OBLIGATION_BASE_SELECT}WHERE o.client_id = ? AND o.status IN ('pending', 'partial') ORDER BY o.due_date ASC, o.id LIMIT ? OFFSET ?`
   },
   overdue: {
     count: "SELECT COUNT(*) AS total FROM payment_obligations o WHERE o.client_id = ? AND o.status IN ('pending', 'partial') AND o.due_date < ?",
@@ -140,13 +148,13 @@ const BREAKDOWN_BATCH_SELECT =
 const OBLIGATIONS_FOR_PAYMENT_SELECT =
   "SELECT o.id, o.client_id, o.amount_paise, o.status, COALESCE((SELECT SUM(pa.amount_paise) FROM payment_allocations pa JOIN transactions t ON t.id = pa.transaction_id WHERE pa.obligation_id = o.id AND t.status = 'recorded'), 0) AS paid_paise FROM payment_obligations o WHERE o.id IN (SELECT value FROM json_each(?))";
 
-const RECALC_OPEN_OBLIGATION_STATUS_SQL =
+export const RECALC_OPEN_OBLIGATION_STATUS_SQL =
   "UPDATE payment_obligations SET status = CASE WHEN status = 'void' THEN 'void' WHEN COALESCE((SELECT SUM(pa.amount_paise) FROM payment_allocations pa JOIN transactions t ON t.id = pa.transaction_id WHERE pa.obligation_id = payment_obligations.id AND t.status = 'recorded'), 0) >= amount_paise THEN 'paid' WHEN COALESCE((SELECT SUM(pa.amount_paise) FROM payment_allocations pa JOIN transactions t ON t.id = pa.transaction_id WHERE pa.obligation_id = payment_obligations.id AND t.status = 'recorded'), 0) > 0 THEN 'partial' ELSE 'pending' END, updated_at = ? WHERE id = ? AND status IN ('pending', 'partial')";
 
 const RECALC_NON_VOID_OBLIGATION_STATUS_SQL =
   "UPDATE payment_obligations SET status = CASE WHEN status = 'void' THEN 'void' WHEN COALESCE((SELECT SUM(pa.amount_paise) FROM payment_allocations pa JOIN transactions t ON t.id = pa.transaction_id WHERE pa.obligation_id = payment_obligations.id AND t.status = 'recorded'), 0) >= amount_paise THEN 'paid' WHEN COALESCE((SELECT SUM(pa.amount_paise) FROM payment_allocations pa JOIN transactions t ON t.id = pa.transaction_id WHERE pa.obligation_id = payment_obligations.id AND t.status = 'recorded'), 0) > 0 THEN 'partial' ELSE 'pending' END, updated_at = ? WHERE id = ? AND status != 'void'";
 
-function mapConflictError(err: unknown): never {
+export function mapConflictError(err: unknown): never {
   const msg = err instanceof Error ? err.message : '';
   if (msg.includes('CONFLICT_OBLIGATION_NOT_OPEN')) {
     throw new AppError(409, 'CONFLICT', 'cannot allocate payment to a non-open obligation');
@@ -439,6 +447,7 @@ export async function listObligations(
   if (!VALID_FILTERS.has(normalizedFilter)) {
     throw new AppError(400, 'INVALID_INPUT', 'invalid input: unsupported obligation filter');
   }
+  assertNoControlChars('client id', clientIdRaw);
   const clientId = clientIdRaw.trim() === '' ? '' : requireTrimmedId(clientIdRaw, 'client id');
   const filterParams = resolveFilterParams(normalizedFilter, asOfDate);
   const spec = clientId !== '' ? OBLIGATIONS_BY_CLIENT_QUERY[normalizedFilter] : OBLIGATIONS_QUERY[normalizedFilter];
@@ -716,6 +725,7 @@ export async function listTransactions(
   offsetRaw: number
 ): Promise<TransactionPage> {
   const { limit, offset } = normalizePagination(limitRaw, offsetRaw);
+  assertNoControlChars('client id', clientIdRaw);
   const clientId = clientIdRaw.trim() === '' ? '' : requireTrimmedId(clientIdRaw, 'client id');
 
   if (clientId !== '') {
