@@ -136,7 +136,7 @@ function makeEnv(db: D1Database): Bindings {
   return {
     DB: db,
     APP_ENV: 'test',
-    APP_VERSION: '0.4.0',
+    APP_VERSION: '0.4.1',
     DATABASE_LABEL: 'cloudflare-d1:payvault-db'
   } as unknown as Bindings;
 }

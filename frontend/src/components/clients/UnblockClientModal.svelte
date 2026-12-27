@@ -102,7 +102,7 @@
       <p class="mt-1 text-xs font-medium text-base-content">{client.name}</p>
       <p class="mt-1 text-xs text-base-content/90">
         {#if openObligations.length > 0 || isIncompleteOpenList}
-          Access for this account has been suspended by PayVault System due to pending payment(s). Please clear the full amount due via UPI, Cash, Bank transfer, or Other only (transaction reference required for UPI, Bank transfer, and Other; not required for Cash).
+          Access for this account has been suspended by PayVault System due to pending payment(s). Please clear the full amount due via UPI, Cash, Bank transfer, or Other only.
         {:else}
           All pending payments are settled. Access can now be restored.
         {/if}

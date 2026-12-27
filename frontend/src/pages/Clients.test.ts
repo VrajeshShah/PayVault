@@ -127,11 +127,12 @@ describe('Clients page (v0.4.0)', () => {
     // On-demand fetching only: initial Clients list load must not fetch obligations per row.
     expect(mockListObligations).not.toHaveBeenCalled();
 
-    // All inline actions appear for active client with pending payments
+    // Inline actions appear for active client with pending payments (Extend moved inside ClientDetail)
     expect(within(listSection).getAllByRole('button', { name: 'Remind' }).length).toBe(2);
+    expect(within(listSection).getAllByRole('button', { name: 'Mark paid' }).length).toBe(2);
     expect(within(listSection).getAllByRole('button', { name: 'Add payment' }).length).toBe(2);
-    expect(within(listSection).getAllByRole('button', { name: 'Extend' }).length).toBe(2);
     expect(within(listSection).getAllByRole('button', { name: 'Block' }).length).toBe(2);
+    expect(within(listSection).queryByRole('button', { name: 'Extend' })).toBeNull();
   });
 
   it('lists clients, filters by status, searches with debounce, and paginates', async () => {
@@ -233,8 +234,8 @@ describe('Clients page (v0.4.0)', () => {
     });
   });
 
-  it('opens AddClientPaymentModal defaulting to 1 Year, switches periods, and supports Mark paid now', async () => {
-    const createdOb = makeObligation({ id: 'ob-new', title: 'Q1 Package — 2027', amountPaise: 1500000, periodTags: ['Q1 2027 (Jan, Feb, Mar)'] });
+  it('opens AddClientPaymentModal defaulting to 1 Year, allows manual month tags for Quarter/6 Months, and supports Mark paid now', async () => {
+    const createdOb = makeObligation({ id: 'ob-new', title: 'Quarterly Package — Feb 2027, Mar 2027, Apr 2027', amountPaise: 1500000, periodTags: ['Feb 2027', 'Mar 2027', 'Apr 2027'] });
     mockListClients.mockResolvedValue({ items: [sampleClient], total: 1, limit: 25, offset: 0 });
     mockCreateObligation.mockResolvedValueOnce(createdOb);
     mockRecordPayment.mockResolvedValueOnce({ id: 'tx-1' });
@@ -255,19 +256,22 @@ describe('Clients page (v0.4.0)', () => {
     expect(within(dialog).queryByLabelText(/Half/)).toBeNull();
     expect(within(dialog).queryByLabelText(/Month/)).toBeNull();
 
-    // Switch to 6 Months
+    // Switch to 6 Months -> shows manual month tag picker (0/6 selected)
     await fireEvent.click(within(dialog).getByRole('button', { name: '6 Months' }));
-    expect(within(dialog).getByLabelText(/Half/)).toBeTruthy();
+    expect(within(dialog).getByText('0/6 selected')).toBeTruthy();
 
-    // Switch to 1 Month
+    // Switch to 1 Month -> single month dropdown
     await fireEvent.click(within(dialog).getByRole('button', { name: '1 Month' }));
     expect(within(dialog).getByLabelText(/Month/)).toBeTruthy();
 
-    // Switch to Quarter
+    // Switch to Quarter -> manual month tag picker (0/3 selected)
     await fireEvent.click(within(dialog).getByRole('button', { name: 'Quarter' }));
     await fireEvent.change(within(dialog).getByLabelText(/Year/), { target: { value: '2027' } });
-    await fireEvent.change(within(dialog).getByLabelText(/Quarter/), { target: { value: '1' } });
-    expect(within(dialog).getByText('Q1 2027 (Jan, Feb, Mar)')).toBeTruthy();
+    expect(within(dialog).getByText('0/3 selected')).toBeTruthy();
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Feb' }));
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Mar' }));
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Apr' }));
+    expect(within(dialog).getByText('3/3 selected')).toBeTruthy();
 
     await fireEvent.input(within(dialog).getByLabelText(/Amount \(INR\)/), { target: { value: '15000' } });
 
@@ -282,9 +286,9 @@ describe('Clients page (v0.4.0)', () => {
       expect(mockCreateObligation).toHaveBeenCalledWith(
         expect.objectContaining({
           clientId: 'c-1',
-          title: 'Q1 Package — 2027',
+          title: 'Quarterly Package — Feb 2027, Mar 2027, Apr 2027',
           amountPaise: 1500000,
-          periodTags: ['Q1 2027 (Jan, Feb, Mar)']
+          periodTags: ['Feb 2027', 'Mar 2027', 'Apr 2027']
         })
       );
       expect(mockRecordPayment).toHaveBeenCalledWith(
@@ -328,6 +332,8 @@ describe('Clients page (v0.4.0)', () => {
       const badges = within(listSection).getAllByText('Blocked');
       expect(badges.length).toBeGreaterThanOrEqual(1);
       expect(badges[0].className).toContain('text-error');
+      // Only Blocked badge renders (no contradictory Active badge alongside Blocked)
+      expect(within(listSection).queryByText('Active')).toBeNull();
       const unblockButtons = within(listSection).getAllByRole('button', { name: 'Unblock' });
       expect(unblockButtons[0].className).toContain('btn-error');
     });
@@ -340,7 +346,8 @@ describe('Clients page (v0.4.0)', () => {
     expect(heading.parentElement?.className).toContain('bg-error/10');
     expect(heading.parentElement?.className).toContain('border-error/40');
     expect(within(dialog).getByText(/suspended by PayVault System due to pending payment/)).toBeTruthy();
-    expect(within(dialog).getByText(/UPI, Cash, Bank transfer, or Other/)).toBeTruthy();
+    expect(within(dialog).getByText(/UPI, Cash, Bank transfer, or Other only\./)).toBeTruthy();
+    expect(within(dialog).queryByText(/transaction reference required/)).toBeNull();
     expect(within(dialog).getByText(/Total Due/)).toBeTruthy();
     expect(within(dialog).getAllByText(/500\.00/).length).toBeGreaterThanOrEqual(2);
     expect(within(dialog).getByText('December Retainer')).toBeTruthy();
@@ -386,8 +393,12 @@ describe('Clients page (v0.4.0)', () => {
       });
     });
 
-    // Separate inline Extend button opens ExtendClientModal for blocked client
-    await fireEvent.click(screen.getAllByRole('button', { name: 'Extend' })[0]);
+    // Extend lives inside ClientDetail (not on Clients list row)
+    await fireEvent.click(screen.getAllByRole('button', { name: 'Acme Studio' })[0]);
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Extend' })).toBeTruthy();
+    });
+    await fireEvent.click(screen.getByRole('button', { name: 'Extend' }));
     const extDialog = await screen.findByRole('dialog');
     expect(within(extDialog).getByText(/Extend due date — Acme Studio/)).toBeTruthy();
     await fireEvent.input(within(extDialog).getByLabelText('New due date *'), { target: { value: '2026-12-10' } });
@@ -405,16 +416,17 @@ describe('Clients page (v0.4.0)', () => {
     });
   });
 
-  it('supports inline Remind and inline Extend for unblocked clients', async () => {
-    const ob = makeObligation();
+  it('supports inline Remind and inline Mark paid (with picker for multiple pending payments)', async () => {
+    const ob1 = makeObligation({ id: 'ob-1', title: 'December Retainer', outstandingPaise: 50000 });
+    const ob2 = makeObligation({ id: 'ob-2', title: 'January Retainer', outstandingPaise: 75000 });
     const clientWithPending: Client = {
       ...sampleClient,
-      pendingObligationsCount: 1,
-      pendingBalancePaise: 50000
+      pendingObligationsCount: 2,
+      pendingBalancePaise: 125000
     };
     mockListClients.mockResolvedValue({ items: [clientWithPending], total: 1, limit: 25, offset: 0 });
-    mockListObligations.mockResolvedValue({ items: [ob], total: 1, limit: 100, offset: 0 });
-    mockExtendObligation.mockResolvedValueOnce({ obligation: ob, extension: {} });
+    mockListObligations.mockResolvedValue({ items: [ob1, ob2], total: 2, limit: 100, offset: 0 });
+    mockRecordPayment.mockResolvedValueOnce({ id: 'tx-paid' });
 
     render(Clients);
     await waitFor(() => {
@@ -426,12 +438,22 @@ describe('Clients page (v0.4.0)', () => {
     expect(within(remindDialog).getByText('Payment reminder')).toBeTruthy();
     await fireEvent.click(within(remindDialog).getByRole('button', { name: 'Close' }));
 
-    await fireEvent.click(screen.getAllByRole('button', { name: 'Extend' })[0]);
-    const extDialog = await screen.findByRole('dialog');
-    await fireEvent.input(within(extDialog).getByLabelText('New due date *'), { target: { value: '2027-01-20' } });
-    await fireEvent.click(within(extDialog).getByRole('button', { name: 'Save extension' }));
+    await fireEvent.click(screen.getAllByRole('button', { name: 'Mark paid' })[0]);
+    const pickerDialog = await screen.findByRole('dialog');
+    expect(within(pickerDialog).getByText('Select payment — Acme Studio')).toBeTruthy();
+    await fireEvent.click(within(pickerDialog).getAllByRole('button', { name: 'Pay' })[1]);
+
+    const recordDialog = await screen.findByRole('dialog');
+    expect(within(recordDialog).getByText('Record payment')).toBeTruthy();
+    await fireEvent.click(within(recordDialog).getByRole('button', { name: 'Mark paid' }));
     await waitFor(() => {
-      expect(mockExtendObligation).toHaveBeenCalledWith('ob-1', '2027-01-20', '');
+      expect(mockRecordPayment).toHaveBeenCalledWith(
+        expect.objectContaining({
+          clientId: 'c-1',
+          amountPaise: 75000,
+          allocations: [{ obligationId: 'ob-2', amountPaise: 75000 }]
+        })
+      );
     });
   });
 
@@ -491,8 +513,8 @@ describe('Clients page (v0.4.0)', () => {
 
     await fireEvent.click(within(dialog1).getByRole('button', { name: '6 Months' }));
     await fireEvent.change(within(dialog1).getByLabelText(/Year/), { target: { value: '2027' } });
-    await fireEvent.change(within(dialog1).getByLabelText(/Half/), { target: { value: '2' } });
-    expect(within(dialog1).getByText('H2 2027 (Jul–Dec)')).toBeTruthy();
+    await fireEvent.click(within(dialog1).getByRole('button', { name: 'Jul' }));
+    await fireEvent.click(within(dialog1).getByRole('button', { name: 'Aug' }));
     await fireEvent.input(within(dialog1).getByLabelText(/Amount \(INR\)/), { target: { value: '9000' } });
     await fireEvent.click(within(dialog1).getByRole('button', { name: 'Add payment' }));
 
@@ -500,9 +522,9 @@ describe('Clients page (v0.4.0)', () => {
       expect(mockCreateObligation).toHaveBeenCalledWith(
         expect.objectContaining({
           clientId: 'c-1',
-          title: 'Half-Yearly Package — H2 2027',
+          title: '6-Month Package — Jul 2027, Aug 2027',
           amountPaise: 900000,
-          periodTags: ['H2 2027 (Jul–Dec)']
+          periodTags: ['Jul 2027', 'Aug 2027']
         })
       );
     });

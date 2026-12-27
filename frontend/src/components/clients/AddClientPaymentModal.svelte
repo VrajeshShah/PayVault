@@ -32,16 +32,6 @@
   let { client, submitting, serverError, onSave, onCancel }: Props = $props();
 
   const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  const QUARTERS = [
-    { value: 1, label: 'Q1 (Jan–Mar)', months: 'Jan, Feb, Mar' },
-    { value: 2, label: 'Q2 (Apr–Jun)', months: 'Apr, May, Jun' },
-    { value: 3, label: 'Q3 (Jul–Sep)', months: 'Jul, Aug, Sep' },
-    { value: 4, label: 'Q4 (Oct–Dec)', months: 'Oct, Nov, Dec' }
-  ];
-  const HALVES = [
-    { value: 1, label: 'H1 (Jan–Jun)', range: 'Jan–Jun' },
-    { value: 2, label: 'H2 (Jul–Dec)', range: 'Jul–Dec' }
-  ];
   const PERIOD_OPTIONS: Array<{ value: PaymentPeriodKind; label: string }> = [
     { value: '1_year', label: '1 Year' },
     { value: 'quarter', label: 'Quarter' },
@@ -55,9 +45,9 @@
 
   let periodKind = $state<PaymentPeriodKind>('1_year');
   let selectedYear = $state(currentYear);
-  let selectedQuarter = $state(Math.floor(now.getMonth() / 3) + 1);
-  let selectedHalf = $state(now.getMonth() < 6 ? 1 : 2);
   let selectedMonth = $state(now.getMonth());
+  let manualTags = $state<string[]>([]);
+  let customTag = $state('');
 
   let title = $state(`Annual Package — ${currentYear}`);
   let titleEdited = $state(false);
@@ -71,42 +61,64 @@
   let reference = $state('');
   let validationError = $state('');
 
-  function buildPeriodMeta(): { tag: string; defaultTitle: string } {
+  const isManualMulti = $derived(periodKind === 'quarter' || periodKind === '6_months');
+  const suggestedMonthCount = $derived(periodKind === 'quarter' ? 3 : 6);
+
+  function buildPeriodTags(): string[] {
     if (periodKind === '1_year') {
-      return {
-        tag: `${selectedYear} (Full Year)`,
-        defaultTitle: `Annual Package — ${selectedYear}`
-      };
+      return [`${selectedYear} (Full Year)`];
     }
-    if (periodKind === 'quarter') {
-      const q = QUARTERS[selectedQuarter - 1] ?? QUARTERS[0];
-      return {
-        tag: `Q${q.value} ${selectedYear} (${q.months})`,
-        defaultTitle: `Q${q.value} Package — ${selectedYear}`
-      };
+    if (periodKind === '1_month') {
+      return [`${MONTHS[selectedMonth] ?? MONTHS[0]} ${selectedYear}`];
     }
-    if (periodKind === '6_months') {
-      const h = HALVES[selectedHalf - 1] ?? HALVES[0];
-      return {
-        tag: `H${h.value} ${selectedYear} (${h.range})`,
-        defaultTitle: `Half-Yearly Package — H${h.value} ${selectedYear}`
-      };
-    }
-    const monthName = MONTHS[selectedMonth] ?? MONTHS[0];
-    return {
-      tag: `${monthName} ${selectedYear}`,
-      defaultTitle: `Monthly Package — ${monthName} ${selectedYear}`
-    };
+    return manualTags;
   }
 
-  const periodMeta = $derived(buildPeriodMeta());
+  function buildDefaultTitle(): string {
+    if (periodKind === '1_year') {
+      return `Annual Package — ${selectedYear}`;
+    }
+    if (periodKind === '1_month') {
+      return `Monthly Package — ${MONTHS[selectedMonth] ?? MONTHS[0]} ${selectedYear}`;
+    }
+    const label = periodKind === 'quarter' ? 'Quarterly Package' : '6-Month Package';
+    return manualTags.length > 0 ? `${label} — ${manualTags.join(', ')}` : `${label} — ${selectedYear}`;
+  }
+
+  const activeTags = $derived(buildPeriodTags());
 
   $effect(() => {
-    const nextTitle = periodMeta.defaultTitle;
+    const nextTitle = buildDefaultTitle();
     if (!titleEdited) {
       title = nextTitle;
     }
   });
+
+  function isMonthTagged(month: string): boolean {
+    return manualTags.includes(`${month} ${selectedYear}`);
+  }
+
+  function toggleMonthTag(month: string) {
+    const tag = `${month} ${selectedYear}`;
+    if (manualTags.includes(tag)) {
+      manualTags = manualTags.filter((item) => item !== tag);
+    } else {
+      manualTags = [...manualTags, tag];
+    }
+  }
+
+  function addCustomTag() {
+    const clean = customTag.trim();
+    if (!clean) return;
+    if (!manualTags.includes(clean)) {
+      manualTags = [...manualTags, clean];
+    }
+    customTag = '';
+  }
+
+  function removeManualTag(tag: string) {
+    manualTags = manualTags.filter((item) => item !== tag);
+  }
 
   function handleMethodChange(event: Event) {
     const next = (event.currentTarget as HTMLSelectElement).value as UnblockPaymentMethod;
@@ -122,6 +134,10 @@
     validationError = '';
     if (submitting) return;
 
+    if (isManualMulti && activeTags.length === 0) {
+      validationError = 'Select or add at least one month tag.';
+      return;
+    }
     const cleanTitle = title.trim();
     if (!cleanTitle) {
       validationError = 'Title is required.';
@@ -165,7 +181,7 @@
         title: cleanTitle,
         amountPaise: paise,
         dueDate,
-        periodTags: [periodMeta.tag],
+        periodTags: activeTags,
         notes: notes.trim()
       },
       markPaid,
@@ -203,7 +219,10 @@
               class="rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors {periodKind === opt.value
                 ? 'border-primary bg-primary text-primary-content'
                 : 'pv-divider bg-base-200 pv-muted hover:text-base-content'}"
-              onclick={() => (periodKind = opt.value)}
+              onclick={() => {
+                periodKind = opt.value;
+                validationError = '';
+              }}
               disabled={submitting}
             >
               {opt.label}
@@ -226,35 +245,7 @@
             </select>
           </div>
 
-          {#if periodKind === 'quarter'}
-            <div>
-              <label for="acp-quarter" class="block text-xs font-medium">Quarter *</label>
-              <select
-                id="acp-quarter"
-                class="select select-sm mt-1 w-full border pv-divider bg-base-200"
-                bind:value={selectedQuarter}
-                disabled={submitting}
-              >
-                {#each QUARTERS as q (q.value)}
-                  <option value={q.value}>{q.label}</option>
-                {/each}
-              </select>
-            </div>
-          {:else if periodKind === '6_months'}
-            <div>
-              <label for="acp-half" class="block text-xs font-medium">Half *</label>
-              <select
-                id="acp-half"
-                class="select select-sm mt-1 w-full border pv-divider bg-base-200"
-                bind:value={selectedHalf}
-                disabled={submitting}
-              >
-                {#each HALVES as h (h.value)}
-                  <option value={h.value}>{h.label}</option>
-                {/each}
-              </select>
-            </div>
-          {:else if periodKind === '1_month'}
+          {#if periodKind === '1_month'}
             <div>
               <label for="acp-month" class="block text-xs font-medium">Month *</label>
               <select
@@ -271,12 +262,64 @@
           {/if}
         </div>
 
-        <p class="text-xs pv-muted">
-          Period tag:
-          <span class="ml-1 inline-flex rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 font-medium text-primary">
-            {periodMeta.tag}
-          </span>
-        </p>
+        {#if isManualMulti}
+          <div class="space-y-2 rounded-md border pv-divider bg-base-200/50 p-3">
+            <div class="flex items-center justify-between gap-2 text-xs">
+              <span class="font-medium">Select month tags *</span>
+              <span class="pv-muted tabular-nums">{manualTags.length}/{suggestedMonthCount} selected</span>
+            </div>
+            <div class="grid grid-cols-4 gap-1.5 sm:grid-cols-6">
+              {#each MONTHS as month (month)}
+                <button
+                  type="button"
+                  aria-pressed={isMonthTagged(month)}
+                  class="rounded border px-2 py-1 text-xs font-medium transition-colors {isMonthTagged(month)
+                    ? 'border-primary bg-primary text-primary-content'
+                    : 'pv-divider bg-base-100 pv-muted hover:text-base-content'}"
+                  onclick={() => toggleMonthTag(month)}
+                  disabled={submitting}
+                >
+                  {month}
+                </button>
+              {/each}
+            </div>
+            <div class="flex gap-1.5">
+              <input
+                type="text"
+                aria-label="Custom tag"
+                class="input input-xs flex-1 border pv-divider bg-base-100"
+                placeholder="Add custom tag (optional)"
+                bind:value={customTag}
+                onkeydown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    addCustomTag();
+                  }
+                }}
+              />
+              <button type="button" class="btn btn-xs border pv-divider bg-base-200 hover:bg-base-300" onclick={addCustomTag}>
+                Add tag
+              </button>
+            </div>
+            {#if manualTags.length > 0}
+              <div class="flex flex-wrap gap-1.5 pt-1">
+                {#each manualTags as tag (tag)}
+                  <span class="inline-flex items-center gap-1 rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
+                    {tag}
+                    <button type="button" class="hover:opacity-70" onclick={() => removeManualTag(tag)} aria-label="Remove {tag}">×</button>
+                  </span>
+                {/each}
+              </div>
+            {/if}
+          </div>
+        {:else}
+          <p class="text-xs pv-muted">
+            Period tag:
+            <span class="ml-1 inline-flex rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 font-medium text-primary">
+              {activeTags[0]}
+            </span>
+          </p>
+        {/if}
       </div>
 
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
