@@ -555,8 +555,15 @@ describe('PayVault v0.2.0 Catalog, Business QR, Decoupled Estimates & Tagged Pay
       )
       .run();
 
-    // Apply migration 0007.
-    raw.exec(loadMigration('0007_simplify_clients_and_prospect_estimates.sql'));
+    // Apply migration 0007 inside a transaction to match Cloudflare D1's implicit migration transaction.
+    raw.exec('BEGIN;');
+    try {
+      raw.exec(loadMigration('0007_simplify_clients_and_prospect_estimates.sql'));
+      raw.exec('COMMIT;');
+    } catch (err) {
+      raw.exec('ROLLBACK;');
+      throw err;
+    }
 
     const clientCols = (raw.prepare('PRAGMA table_info(clients)').all() as Array<{ name: string }>).map((c) => c.name);
     expect(clientCols).toContain('id');

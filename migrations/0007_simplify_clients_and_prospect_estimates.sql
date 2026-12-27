@@ -9,11 +9,13 @@
 --      trg_obligations_estimate_client_update_guard remain attached to payment_obligations
 --      and safely reject linking any NULL-client prospect estimate to an obligation.
 
+-- Defer FK checks until D1 commits the migration transaction; PRAGMA foreign_keys = OFF
+-- is ignored inside D1's implicit migration transaction.
+PRAGMA defer_foreign_keys = ON;
+
 ALTER TABLE clients DROP COLUMN contact_name;
 ALTER TABLE clients DROP COLUMN email;
 ALTER TABLE clients DROP COLUMN notes;
-
-PRAGMA foreign_keys = OFF;
 
 DROP TRIGGER IF EXISTS trg_estimates_client_reassign_guard;
 DROP TRIGGER IF EXISTS trg_obligations_estimate_client_insert_guard;
@@ -116,4 +118,4 @@ BEGIN
     );
 END;
 
-PRAGMA foreign_keys = ON;
+PRAGMA defer_foreign_keys = OFF;
