@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: PayVault API
-  version: 0.3.0
+  version: 0.4.0
   description: HTTP API for PayVault running on Cloudflare Workers, Hono, and D1.
 servers:
   - url: http://app:8787
@@ -675,7 +675,7 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
   /api/estimates:
     get:
-      summary: List estimates with client, status filter, and pagination
+      summary: List estimates with client, status filter, search, and pagination
       operationId: listEstimates
       parameters:
         - name: clientId
@@ -690,6 +690,11 @@ paths:
             type: string
             enum: [all, draft, sent, approved, declined]
             default: all
+        - name: search
+          in: query
+          schema:
+            type: string
+            maxLength: 160
         - name: limit
           in: query
           schema:
@@ -1201,46 +1206,27 @@ components:
     ClientInput:
       type: object
       additionalProperties: false
-      required: [name]
+      required: [name, phone]
       properties:
         name:
           type: string
           minLength: 1
           maxLength: 160
           pattern: "^[^\\x00-\\x1f\\x7f]*[^\\s\\x00-\\x1f\\x7f][^\\x00-\\x1f\\x7f]*$"
-        contactName:
-          type: string
-          maxLength: 160
-          pattern: "^[^\\x00-\\x1f\\x7f]*$"
-          default: ''
-        email:
-          type: string
-          maxLength: 254
-          pattern: "^$|^[^\\s<>@\\x00-\\x1f\\x7f]+@[^\\s<>@.\\x00-\\x1f\\x7f]+(\\.[^\\s<>@.\\x00-\\x1f\\x7f]+)+$"
-          default: ''
         phone:
           type: string
+          minLength: 1
           maxLength: 40
-          default: ''
-        notes:
-          type: string
-          maxLength: 2000
-          default: ''
+          pattern: "^[^\\x00-\\x1f\\x7f]*[^\\s\\x00-\\x1f\\x7f][^\\x00-\\x1f\\x7f]*$"
     Client:
       type: object
-      required: [id, name, contactName, email, phone, notes, status, isBlocked, blockedAt, blockReason, createdAt, updatedAt]
+      required: [id, name, phone, status, isBlocked, blockedAt, blockReason, createdAt, updatedAt]
       properties:
         id:
           type: string
         name:
           type: string
-        contactName:
-          type: string
-        email:
-          type: string
         phone:
-          type: string
-        notes:
           type: string
         status:
           type: string
@@ -1454,13 +1440,18 @@ components:
     EstimateStandardInput:
       type: object
       additionalProperties: false
-      required: [clientId, title, billingTerm, items]
+      required: [clientName, title, billingTerm, items]
       properties:
-        clientId:
+        clientName:
           type: string
           minLength: 1
-          maxLength: 128
+          maxLength: 160
           pattern: "^[^\\x00-\\x1f\\x7f]*[^\\s\\x00-\\x1f\\x7f][^\\x00-\\x1f\\x7f]*$"
+        clientPhone:
+          type: string
+          maxLength: 40
+          pattern: "^[^\\x00-\\x1f\\x7f]*$"
+          default: ''
         title:
           type: string
           minLength: 1
@@ -1490,13 +1481,18 @@ components:
     EstimateCustomInput:
       type: object
       additionalProperties: false
-      required: [clientId, title, billingTerm, customDays, items]
+      required: [clientName, title, billingTerm, customDays, items]
       properties:
-        clientId:
+        clientName:
           type: string
           minLength: 1
-          maxLength: 128
+          maxLength: 160
           pattern: "^[^\\x00-\\x1f\\x7f]*[^\\s\\x00-\\x1f\\x7f][^\\x00-\\x1f\\x7f]*$"
+        clientPhone:
+          type: string
+          maxLength: 40
+          pattern: "^[^\\x00-\\x1f\\x7f]*$"
+          default: ''
         title:
           type: string
           minLength: 1
@@ -1550,6 +1546,7 @@ components:
           type: string
         clientId:
           type: string
+          nullable: true
         clientName:
           type: string
         clientPhone:

@@ -5,13 +5,11 @@
     createEstimate,
     getBusinessProfile,
     listCatalogServices,
-    listClients,
     listEstimates,
     setEstimateStatus,
     updateEstimate,
     type BusinessProfile,
     type CatalogService,
-    type Client,
     type Estimate,
     type EstimateInput,
     type EstimateStatus
@@ -38,7 +36,6 @@
   let error = $state('');
   let notice = $state('');
 
-  let clients = $state<Client[]>([]);
   let catalogServices = $state<CatalogService[]>([]);
   let business = $state<BusinessProfile | null>(null);
 
@@ -70,12 +67,10 @@
   }
 
   async function loadSupportData() {
-    const [clientPage, catalog, profile] = await Promise.all([
-      listClients({ search: '', status: 'active', limit: 100, offset: 0 }),
+    const [catalog, profile] = await Promise.all([
       listCatalogServices('active'),
       getBusinessProfile()
     ]);
-    clients = clientPage.items;
     catalogServices = catalog;
     business = profile;
   }
@@ -203,7 +198,7 @@
           <div class="flex flex-wrap items-start justify-between gap-3">
             <div class="min-w-0 flex-1 space-y-1">
               <div class="flex flex-wrap items-center gap-2">
-                <span class="font-mono text-[11px] pv-muted tabular-nums">{est.estimateNumber}</span>
+                <span class="font-mono text-xs pv-muted tabular-nums">{est.estimateNumber}</span>
                 <span class="rounded-full border px-2 py-0.5 text-[10.5px] font-medium capitalize {statusBadgeClass(est.status)}">
                   {est.status}
                 </span>
@@ -253,7 +248,6 @@
 
 {#if showForm}
   <EstimateForm
-    {clients}
     {catalogServices}
     existingEstimate={editingEstimate}
     {submitting}

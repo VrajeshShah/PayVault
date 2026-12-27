@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import type { Client, ClientInput, ClientPage, Estimate, ListClientsFilter } from '../lib/api';
+import type { Client, ClientInput, ClientPage, ListClientsFilter, Obligation } from '../lib/api';
 
 const mockListClients = vi.fn<(filter: ListClientsFilter) => Promise<ClientPage>>();
 const mockCreateClient = vi.fn<(input: ClientInput) => Promise<Client>>();
@@ -9,12 +9,10 @@ const mockSetClientStatus = vi.fn<(id: string, status: 'active' | 'archived') =>
 const mockBlockClient = vi.fn();
 const mockUnblockClient = vi.fn();
 const mockExtendClient = vi.fn();
-const mockListEstimates = vi.fn();
+const mockExtendObligation = vi.fn();
+const mockCreateObligation = vi.fn();
 const mockListObligations = vi.fn();
-const mockListCatalogServices = vi.fn();
 const mockGetBusinessProfile = vi.fn();
-const mockCreateEstimate = vi.fn();
-const mockSetEstimateStatus = vi.fn();
 const mockRecordPayment = vi.fn();
 
 vi.mock('../lib/api', () => ({
@@ -25,12 +23,10 @@ vi.mock('../lib/api', () => ({
   blockClient: (id: string, input: unknown) => mockBlockClient(id, input),
   unblockClient: (id: string, input: unknown) => mockUnblockClient(id, input),
   extendClient: (id: string, input: unknown) => mockExtendClient(id, input),
-  listEstimates: (...args: unknown[]) => mockListEstimates(...args),
+  extendObligation: (...args: unknown[]) => mockExtendObligation(...args),
+  createObligation: (input: unknown) => mockCreateObligation(input),
   listObligations: (...args: unknown[]) => mockListObligations(...args),
-  listCatalogServices: () => mockListCatalogServices(),
   getBusinessProfile: () => mockGetBusinessProfile(),
-  createEstimate: (input: unknown) => mockCreateEstimate(input),
-  setEstimateStatus: (id: string, status: string) => mockSetEstimateStatus(id, status),
   recordPayment: (input: unknown) => mockRecordPayment(input)
 }));
 
@@ -39,10 +35,7 @@ import Clients from './Clients.svelte';
 const sampleClient: Client = {
   id: 'c-1',
   name: 'Acme Studio',
-  contactName: 'Ada Lovelace',
-  email: 'ada@acme.example',
   phone: '+91 9876543210',
-  notes: 'Retainer account',
   status: 'active',
   isBlocked: false,
   blockedAt: '',
@@ -53,28 +46,36 @@ const sampleClient: Client = {
   updatedAt: '2026-12-21T10:00:00Z'
 };
 
-const sampleEstimate: Estimate = {
-  id: 'e-1',
-  estimateNumber: 'EST-2026-0001-ABCD',
-  clientId: 'c-1',
-  clientName: 'Acme Studio',
-  clientPhone: '+91 9876543210',
-  title: 'Annual GST Package',
-  billingTerm: '1_year',
-  customDays: null,
-  status: 'draft',
-  totalPaise: 450000,
-  dueDate: '2027-01-10',
-  notes: '',
-  approvedAt: '',
-  items: [
-    { id: 'ei-1', estimateId: 'e-1', catalogServiceId: 'cat-1', serviceName: 'GST Filing', amountPaise: 450000, sortOrder: 0 }
-  ],
-  createdAt: '2026-12-25T10:00:00Z',
-  updatedAt: '2026-12-25T10:00:00Z'
-};
+function makeObligation(overrides: Partial<Obligation> = {}): Obligation {
+  return {
+    id: 'ob-1',
+    clientId: 'c-1',
+    clientName: 'Acme Studio',
+    clientPhone: '+91 9876543210',
+    serviceId: null,
+    serviceName: '',
+    agreementId: null,
+    estimateId: null,
+    estimateNumber: '',
+    title: 'December Retainer',
+    amountPaise: 50000,
+    paidPaise: 0,
+    outstandingPaise: 50000,
+    originalDueDate: '2026-12-10',
+    dueDate: '2026-12-10',
+    overdueDays: 16,
+    status: 'pending',
+    notes: '',
+    extensionCount: 0,
+    periodTags: [],
+    breakdown: [],
+    createdAt: '2026-12-01T00:00:00Z',
+    updatedAt: '2026-12-01T00:00:00Z',
+    ...overrides
+  };
+}
 
-describe('Clients page (v0.2.0)', () => {
+describe('Clients page (v0.4.0)', () => {
   beforeEach(() => {
     mockListClients.mockReset();
     mockCreateClient.mockReset();
@@ -83,18 +84,14 @@ describe('Clients page (v0.2.0)', () => {
     mockBlockClient.mockReset();
     mockUnblockClient.mockReset();
     mockExtendClient.mockReset();
-    mockListEstimates.mockReset();
+    mockExtendObligation.mockReset();
+    mockCreateObligation.mockReset();
     mockListObligations.mockReset();
-    mockListCatalogServices.mockReset();
     mockGetBusinessProfile.mockReset();
-    mockCreateEstimate.mockReset();
-    mockSetEstimateStatus.mockReset();
     mockRecordPayment.mockReset();
 
     mockListClients.mockResolvedValue({ items: [], total: 0, limit: 25, offset: 0 });
-    mockListEstimates.mockResolvedValue({ items: [], total: 0, limit: 25, offset: 0 });
     mockListObligations.mockResolvedValue({ items: [], total: 0, limit: 25, offset: 0 });
-    mockListCatalogServices.mockResolvedValue([]);
     mockGetBusinessProfile.mockResolvedValue({ businessName: '', payeeName: '', upiId: '', qrImageDataUrl: '' });
   });
 
@@ -109,6 +106,34 @@ describe('Clients page (v0.2.0)', () => {
     });
   });
 
+  it('renders desktop table and mobile stacked card layout with clickable name and zero View button', async () => {
+    const clientWithPending: Client = {
+      ...sampleClient,
+      pendingObligationsCount: 2,
+      pendingBalancePaise: 120000
+    };
+    mockListClients.mockResolvedValue({ items: [clientWithPending], total: 1, limit: 25, offset: 0 });
+
+    render(Clients);
+    await waitFor(() => {
+      expect(screen.getAllByRole('button', { name: 'Acme Studio' }).length).toBe(2);
+    });
+
+    const listSection = screen.getByRole('region', { name: 'Clients list' });
+    expect(within(listSection).queryByRole('button', { name: 'View' })).toBeNull();
+    expect(listSection.querySelector('.md\\:hidden')).toBeTruthy();
+    expect(listSection.querySelector('.hidden.md\\:block')).toBeTruthy();
+    expect(listSection.querySelector('.overflow-x-auto')).toBeNull();
+    // On-demand fetching only: initial Clients list load must not fetch obligations per row.
+    expect(mockListObligations).not.toHaveBeenCalled();
+
+    // All inline actions appear for active client with pending payments
+    expect(within(listSection).getAllByRole('button', { name: 'Remind' }).length).toBe(2);
+    expect(within(listSection).getAllByRole('button', { name: 'Add payment' }).length).toBe(2);
+    expect(within(listSection).getAllByRole('button', { name: 'Extend' }).length).toBe(2);
+    expect(within(listSection).getAllByRole('button', { name: 'Block' }).length).toBe(2);
+  });
+
   it('lists clients, filters by status, searches with debounce, and paginates', async () => {
     mockListClients
       .mockResolvedValueOnce({ items: [sampleClient], total: 30, limit: 25, offset: 0 })
@@ -118,18 +143,18 @@ describe('Clients page (v0.2.0)', () => {
 
     render(Clients);
     await waitFor(() => {
-      expect(screen.getByText('Acme Studio')).toBeTruthy();
+      expect(screen.getAllByText('Acme Studio').length).toBeGreaterThanOrEqual(1);
     });
     expect(screen.getByText('Showing 1–1 of 30')).toBeTruthy();
 
     await fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     await waitFor(() => {
-      expect(screen.getByText('Page Two Client')).toBeTruthy();
+      expect(screen.getAllByText('Page Two Client').length).toBeGreaterThanOrEqual(1);
     });
 
     await fireEvent.click(screen.getByRole('tab', { name: 'Archived' }));
     await waitFor(() => {
-      expect(screen.getByText('Archived Client')).toBeTruthy();
+      expect(screen.getAllByText('Archived Client').length).toBeGreaterThanOrEqual(1);
     });
 
     await fireEvent.input(screen.getByLabelText('Search clients'), { target: { value: 'missing' } });
@@ -138,7 +163,7 @@ describe('Clients page (v0.2.0)', () => {
     }, { timeout: 1000 });
   });
 
-  it('validates create client form inline and submits valid input', async () => {
+  it('renders only Client name and Mobile number in Add client form and validates both required', async () => {
     mockCreateClient.mockResolvedValueOnce(sampleClient);
     render(Clients);
     await waitFor(() => {
@@ -146,56 +171,52 @@ describe('Clients page (v0.2.0)', () => {
     });
 
     await fireEvent.click(screen.getAllByRole('button', { name: 'Add client' })[0]);
-    await fireEvent.input(screen.getByLabelText('Email'), { target: { value: 'not-an-email' } });
-    await fireEvent.click(screen.getByRole('button', { name: 'Create client' }));
-    expect(screen.getByText('Client name is required.')).toBeTruthy();
-    expect(screen.getByText('Enter a valid email address.')).toBeTruthy();
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).queryByLabelText(/Contact name/i)).toBeNull();
+    expect(within(dialog).queryByLabelText(/Email/i)).toBeNull();
+    expect(within(dialog).queryByLabelText(/Notes/i)).toBeNull();
 
-    await fireEvent.input(screen.getByLabelText(/Name/), { target: { value: 'Acme Studio' } });
-    await fireEvent.input(screen.getByLabelText('Email'), { target: { value: 'ada@acme.example' } });
-    await fireEvent.click(screen.getByRole('button', { name: 'Create client' }));
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Create client' }));
+    expect(within(dialog).getByText('Client name is required.')).toBeTruthy();
+    expect(within(dialog).getByText('Mobile number is required.')).toBeTruthy();
+
+    await fireEvent.input(within(dialog).getByLabelText(/Client name/), { target: { value: 'Acme Studio' } });
+    await fireEvent.input(within(dialog).getByLabelText(/Mobile number/), { target: { value: '+91 9876543210' } });
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Create client' }));
 
     await waitFor(() => {
       expect(mockCreateClient).toHaveBeenCalledWith({
         name: 'Acme Studio',
-        contactName: '',
-        email: 'ada@acme.example',
-        phone: '',
-        notes: ''
+        phone: '+91 9876543210'
       });
     });
   });
 
-  it('opens client detail, shows package estimates, approves, edits, and archives client', async () => {
+  it('opens ClientDetail by clicking client name with NO Estimates section and NO New estimate button', async () => {
     mockListClients.mockResolvedValue({ items: [sampleClient], total: 1, limit: 25, offset: 0 });
-    mockListEstimates
-      .mockResolvedValueOnce({ items: [sampleEstimate], total: 1, limit: 25, offset: 0 })
-      .mockResolvedValue({ items: [{ ...sampleEstimate, status: 'approved' }], total: 1, limit: 25, offset: 0 });
-    mockSetEstimateStatus.mockResolvedValueOnce({ ...sampleEstimate, status: 'approved' });
-    mockUpdateClient.mockResolvedValueOnce({ ...sampleClient, name: 'Acme Studio Intl' });
+    mockUpdateClient.mockResolvedValueOnce({ ...sampleClient, name: 'Acme Studio Intl', phone: '+91 9000012345' });
     mockSetClientStatus
       .mockResolvedValueOnce({ ...sampleClient, status: 'archived' })
       .mockResolvedValueOnce({ ...sampleClient, status: 'active' });
 
     render(Clients);
     await waitFor(() => {
-      expect(screen.getByText('Acme Studio')).toBeTruthy();
+      expect(screen.getAllByRole('button', { name: 'Acme Studio' }).length).toBeGreaterThanOrEqual(1);
     });
 
-    await fireEvent.click(screen.getByRole('button', { name: 'View' }));
+    await fireEvent.click(screen.getAllByRole('button', { name: 'Acme Studio' })[0]);
     await waitFor(() => {
-      expect(screen.getByText('Annual GST Package')).toBeTruthy();
-      expect(screen.getByText('1 year')).toBeTruthy();
+      expect(screen.getByText('Payments')).toBeTruthy();
     });
 
-    await fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
-    await waitFor(() => {
-      expect(mockSetEstimateStatus).toHaveBeenCalledWith('e-1', 'approved');
-    });
+    expect(screen.queryByRole('heading', { name: 'Estimates' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'New estimate' })).toBeNull();
 
     await fireEvent.click(screen.getByRole('button', { name: 'Edit client' }));
-    await fireEvent.input(screen.getByLabelText(/Name/), { target: { value: 'Acme Studio Intl' } });
-    await fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    const editDialog = screen.getByRole('dialog');
+    await fireEvent.input(within(editDialog).getByLabelText(/Client name/), { target: { value: 'Acme Studio Intl' } });
+    await fireEvent.input(within(editDialog).getByLabelText(/Mobile number/), { target: { value: '+91 9000012345' } });
+    await fireEvent.click(within(editDialog).getByRole('button', { name: 'Save changes' }));
     await waitFor(() => {
       expect(screen.getByText('Acme Studio Intl')).toBeTruthy();
     });
@@ -212,41 +233,74 @@ describe('Clients page (v0.2.0)', () => {
     });
   });
 
-  it('displays an error banner when loading clients fails', async () => {
-    mockListClients.mockRejectedValueOnce(new Error('database locked'));
+  it('opens AddClientPaymentModal defaulting to 1 Year, switches periods, and supports Mark paid now', async () => {
+    const createdOb = makeObligation({ id: 'ob-new', title: 'Q1 Package — 2027', amountPaise: 1500000, periodTags: ['Q1 2027 (Jan, Feb, Mar)'] });
+    mockListClients.mockResolvedValue({ items: [sampleClient], total: 1, limit: 25, offset: 0 });
+    mockCreateObligation.mockResolvedValueOnce(createdOb);
+    mockRecordPayment.mockResolvedValueOnce({ id: 'tx-1' });
+
     render(Clients);
     await waitFor(() => {
-      expect(screen.getByRole('alert').textContent).toContain('database locked');
+      expect(screen.getAllByRole('button', { name: 'Add payment' }).length).toBeGreaterThanOrEqual(1);
+    });
+
+    await fireEvent.click(screen.getAllByRole('button', { name: 'Add payment' })[0]);
+    const dialog = screen.getByRole('dialog');
+
+    // Defaults to 1 Year (year selector only)
+    const oneYearBtn = within(dialog).getByRole('button', { name: '1 Year' });
+    expect(oneYearBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(within(dialog).getByLabelText(/Year/)).toBeTruthy();
+    expect(within(dialog).queryByLabelText(/Quarter/)).toBeNull();
+    expect(within(dialog).queryByLabelText(/Half/)).toBeNull();
+    expect(within(dialog).queryByLabelText(/Month/)).toBeNull();
+
+    // Switch to 6 Months
+    await fireEvent.click(within(dialog).getByRole('button', { name: '6 Months' }));
+    expect(within(dialog).getByLabelText(/Half/)).toBeTruthy();
+
+    // Switch to 1 Month
+    await fireEvent.click(within(dialog).getByRole('button', { name: '1 Month' }));
+    expect(within(dialog).getByLabelText(/Month/)).toBeTruthy();
+
+    // Switch to Quarter
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Quarter' }));
+    await fireEvent.change(within(dialog).getByLabelText(/Year/), { target: { value: '2027' } });
+    await fireEvent.change(within(dialog).getByLabelText(/Quarter/), { target: { value: '1' } });
+    expect(within(dialog).getByText('Q1 2027 (Jan, Feb, Mar)')).toBeTruthy();
+
+    await fireEvent.input(within(dialog).getByLabelText(/Amount \(INR\)/), { target: { value: '15000' } });
+
+    // Enable Mark paid now
+    await fireEvent.click(within(dialog).getByLabelText('Mark paid now'));
+    const methodSelect = within(dialog).getByLabelText('Payment method') as HTMLSelectElement;
+    expect(methodSelect.value).toBe('upi');
+    await fireEvent.input(within(dialog).getByLabelText('Reference number'), { target: { value: 'UTR-2027-Q1' } });
+
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Save & mark paid' }));
+    await waitFor(() => {
+      expect(mockCreateObligation).toHaveBeenCalledWith(
+        expect.objectContaining({
+          clientId: 'c-1',
+          title: 'Q1 Package — 2027',
+          amountPaise: 1500000,
+          periodTags: ['Q1 2027 (Jan, Feb, Mar)']
+        })
+      );
+      expect(mockRecordPayment).toHaveBeenCalledWith(
+        expect.objectContaining({
+          clientId: 'c-1',
+          amountPaise: 1500000,
+          method: 'upi',
+          reference: 'UTR-2027-Q1',
+          allocations: [{ obligationId: 'ob-new', amountPaise: 1500000 }]
+        })
+      );
     });
   });
 
-  it('supports Blocked filter tab, manual block, unblock popup (UPI default, no Card, Cash disables ref), and extend', async () => {
-    const pendingObligation = {
-      id: 'ob-1',
-      clientId: 'c-1',
-      clientName: 'Acme Studio',
-      clientPhone: '+91 9876543210',
-      serviceId: null,
-      serviceName: '',
-      agreementId: null,
-      estimateId: null,
-      estimateNumber: '',
-      title: 'December Retainer',
-      amountPaise: 50000,
-      paidPaise: 0,
-      outstandingPaise: 50000,
-      originalDueDate: '2026-12-10',
-      dueDate: '2026-12-10',
-      overdueDays: 16,
-      status: 'pending',
-      notes: '',
-      extensionCount: 0,
-      periodTags: [],
-      breakdown: [],
-      createdAt: '2026-12-01T00:00:00Z',
-      updatedAt: '2026-12-01T00:00:00Z'
-    };
-
+  it('displays red Blocked badge, red System Notice Unblock popup with NO Extend option, and separate Extend modal', async () => {
+    const pendingObligation = makeObligation();
     const clientWithPending: Client = {
       ...sampleClient,
       pendingObligationsCount: 1,
@@ -260,10 +314,9 @@ describe('Clients page (v0.2.0)', () => {
     };
 
     mockListClients
-      .mockResolvedValueOnce({ items: [clientWithPending], total: 1, limit: 25, offset: 0 })
-      .mockResolvedValueOnce({ items: [blockedClient], total: 1, limit: 25, offset: 0 });
+      .mockResolvedValueOnce({ items: [blockedClient], total: 1, limit: 25, offset: 0 })
+      .mockResolvedValue({ items: [blockedClient], total: 1, limit: 25, offset: 0 });
     mockListObligations.mockResolvedValue({ items: [pendingObligation], total: 1, limit: 100, offset: 0 });
-    mockBlockClient.mockResolvedValueOnce(blockedClient);
     mockUnblockClient
       .mockRejectedValueOnce(new Error('server rejected reference'))
       .mockResolvedValueOnce({ client: { ...clientWithPending, pendingObligationsCount: 0, pendingBalancePaise: 0 }, transaction: null });
@@ -271,78 +324,79 @@ describe('Clients page (v0.2.0)', () => {
 
     render(Clients);
     await waitFor(() => {
-      expect(screen.getByText('Acme Studio')).toBeTruthy();
-    });
-
-    // Blocked tab triggers status=blocked query and displays Blocked badge
-    await fireEvent.click(screen.getByRole('tab', { name: 'Blocked' }));
-    await waitFor(() => {
-      expect(mockListClients).toHaveBeenCalledWith(expect.objectContaining({ status: 'blocked' }));
       const listSection = screen.getByRole('region', { name: 'Clients list' });
-      expect(within(listSection).getByText('Blocked')).toBeTruthy();
+      const badges = within(listSection).getAllByText('Blocked');
+      expect(badges.length).toBeGreaterThanOrEqual(1);
+      expect(badges[0].className).toContain('text-error');
+      const unblockButtons = within(listSection).getAllByRole('button', { name: 'Unblock' });
+      expect(unblockButtons[0].className).toContain('btn-error');
     });
 
-    // Open client detail for blocked client
-    await fireEvent.click(screen.getByRole('button', { name: 'View' }));
-    await waitFor(() => {
-      expect(screen.getByText(/Client is manually blocked/)).toBeTruthy();
-      expect(screen.getByText(/Overdue invoice/)).toBeTruthy();
-    });
+    // Click inline Unblock button directly on Clients list
+    await fireEvent.click(screen.getAllByRole('button', { name: 'Unblock' })[0]);
+    const dialog = await screen.findByRole('dialog');
+    const heading = within(dialog).getByText('System Notice — Access Suspended');
+    expect(heading.className).toContain('text-error');
+    expect(heading.parentElement?.className).toContain('bg-error/10');
+    expect(heading.parentElement?.className).toContain('border-error/40');
+    expect(within(dialog).getByText(/suspended by PayVault System due to pending payment/)).toBeTruthy();
+    expect(within(dialog).getByText(/UPI, Cash, Bank transfer, or Other/)).toBeTruthy();
+    expect(within(dialog).getByText(/Total Due/)).toBeTruthy();
+    expect(within(dialog).getAllByText(/500\.00/).length).toBeGreaterThanOrEqual(2);
+    expect(within(dialog).getByText('December Retainer')).toBeTruthy();
+    // MUST NOT have ANY Extend button/tab inside the Unblock popup!
+    expect(within(dialog).queryByRole('tab', { name: /Extend/i })).toBeNull();
+    expect(within(dialog).queryByRole('button', { name: /Extend/i })).toBeNull();
+    expect(within(dialog).queryByText(/manually/i)).toBeNull();
 
-    // Open Unblock popup
-    await fireEvent.click(screen.getByRole('button', { name: 'Unblock client' }));
-    await waitFor(() => {
-      expect(
-        screen.getByText('These payments are missing. Please pay via UPI, Cash, Bank transfer, or Other only.')
-      ).toBeTruthy();
-    });
-
-    const methodSelect = screen.getByLabelText(/Payment method/) as HTMLSelectElement;
+    const methodSelect = within(dialog).getByLabelText(/Payment method/) as HTMLSelectElement;
     expect(methodSelect.value).toBe('upi');
     const optionValues = Array.from(methodSelect.options).map((o) => o.value);
     expect(optionValues).toEqual(['upi', 'cash', 'bank_transfer', 'other']);
     expect(optionValues).not.toContain('card');
 
     // Empty reference for UPI shows inline validation
-    await fireEvent.click(screen.getByRole('button', { name: 'Mark paid & Unblock' }));
-    expect(screen.getByText('Reference number is required for UPI payments.')).toBeTruthy();
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Mark paid & Unblock' }));
+    expect(within(dialog).getByText('Reference number is required for UPI payments.')).toBeTruthy();
+
+    // Invisible Unicode reference is rejected client-side
+    const refInput = within(dialog).getByLabelText(/Reference number/) as HTMLInputElement;
+    await fireEvent.input(refInput, { target: { value: '\u200B' } });
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Mark paid & Unblock' }));
+    expect(within(dialog).getByText(/unsupported control or invisible characters/)).toBeTruthy();
 
     // Switching to Cash clears and disables reference input
-    const refInput = screen.getByLabelText(/Reference number/) as HTMLInputElement;
     await fireEvent.input(refInput, { target: { value: 'UTR-123' } });
     await fireEvent.change(methodSelect, { target: { value: 'cash' } });
     expect(refInput.disabled).toBe(true);
     expect(refInput.value).toBe('');
-    expect(screen.getByText('Not required for Cash.')).toBeTruthy();
+    expect(within(dialog).getByText('Not required for Cash.')).toBeTruthy();
 
     // First submit returns server error and keeps modal open
-    await fireEvent.click(screen.getByRole('button', { name: 'Mark paid & Unblock' }));
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Mark paid & Unblock' }));
     await waitFor(() => {
-      expect(screen.getByText('server rejected reference')).toBeTruthy();
+      expect(within(dialog).getByText('server rejected reference')).toBeTruthy();
     });
 
     // Second submit succeeds
-    await fireEvent.click(screen.getByRole('button', { name: 'Mark paid & Unblock' }));
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Mark paid & Unblock' }));
     await waitFor(() => {
       expect(mockUnblockClient).toHaveBeenCalledWith('c-1', {
         payment: expect.objectContaining({ method: 'cash', reference: '' })
       });
-      expect(screen.getByRole('button', { name: 'Block client' })).toBeTruthy();
     });
 
-    // Re-block manually with reason
-    await fireEvent.click(screen.getByRole('button', { name: 'Block client' }));
-    await fireEvent.input(screen.getByLabelText('Reason (optional)'), { target: { value: 'Overdue invoice' } });
-    await fireEvent.click(screen.getByRole('button', { name: 'Confirm block' }));
-    await waitFor(() => {
-      expect(mockBlockClient).toHaveBeenCalledWith('c-1', { reason: 'Overdue invoice' });
-    });
+    // Separate inline Extend button opens ExtendClientModal for blocked client
+    await fireEvent.click(screen.getAllByRole('button', { name: 'Extend' })[0]);
+    const extDialog = await screen.findByRole('dialog');
+    expect(within(extDialog).getByText(/Extend due date — Acme Studio/)).toBeTruthy();
+    await fireEvent.input(within(extDialog).getByLabelText('New due date *'), { target: { value: '2026-12-10' } });
+    await fireEvent.click(within(extDialog).getByRole('button', { name: 'Extend & Unblock' }));
+    expect(within(extDialog).getByText(/New due date must be later than/)).toBeTruthy();
 
-    // Extend & Unblock from header Extend button
-    await fireEvent.click(screen.getByRole('button', { name: 'Extend' }));
-    await fireEvent.input(screen.getByLabelText('New due date *'), { target: { value: '2027-01-15' } });
-    await fireEvent.input(screen.getByLabelText('Reason'), { target: { value: 'Grace week' } });
-    await fireEvent.click(screen.getByRole('button', { name: 'Extend & Unblock' }));
+    await fireEvent.input(within(extDialog).getByLabelText('New due date *'), { target: { value: '2027-01-15' } });
+    await fireEvent.input(within(extDialog).getByLabelText('Reason'), { target: { value: 'Grace week' } });
+    await fireEvent.click(within(extDialog).getByRole('button', { name: 'Extend & Unblock' }));
     await waitFor(() => {
       expect(mockExtendClient).toHaveBeenCalledWith('c-1', {
         newDueDate: '2027-01-15',
@@ -351,264 +405,37 @@ describe('Clients page (v0.2.0)', () => {
     });
   });
 
-  it('hides Block button when client has zero pending payments or is archived', async () => {
-    const archivedWithPending: Client = {
+  it('supports inline Remind and inline Extend for unblocked clients', async () => {
+    const ob = makeObligation();
+    const clientWithPending: Client = {
       ...sampleClient,
-      id: 'c-arch',
-      name: 'Archived Pending Co',
-      status: 'archived',
       pendingObligationsCount: 1,
       pendingBalancePaise: 50000
     };
-    const pendingOb = {
-      id: 'ob-arch',
-      clientId: 'c-arch',
-      clientName: 'Archived Pending Co',
-      clientPhone: '',
-      serviceId: null,
-      serviceName: '',
-      agreementId: null,
-      estimateId: null,
-      estimateNumber: '',
-      title: 'Old Fee',
-      amountPaise: 50000,
-      paidPaise: 0,
-      outstandingPaise: 50000,
-      originalDueDate: '2026-12-01',
-      dueDate: '2026-12-01',
-      overdueDays: 25,
-      status: 'pending',
-      notes: '',
-      extensionCount: 0,
-      periodTags: [],
-      breakdown: [],
-      createdAt: '2026-12-01T00:00:00Z',
-      updatedAt: '2026-12-01T00:00:00Z'
-    };
-
-    mockListClients.mockResolvedValueOnce({ items: [sampleClient], total: 1, limit: 25, offset: 0 });
-    render(Clients);
-    await waitFor(() => {
-      expect(screen.getByText('Acme Studio')).toBeTruthy();
-    });
-    await fireEvent.click(screen.getByRole('button', { name: 'View' }));
-    await waitFor(() => {
-      expect(screen.getByText('No payments yet for Acme Studio.')).toBeTruthy();
-    });
-    expect(screen.queryByRole('button', { name: 'Block client' })).toBeNull();
-
-    cleanup();
-    mockListClients.mockResolvedValueOnce({ items: [archivedWithPending], total: 1, limit: 25, offset: 0 });
-    mockListObligations.mockImplementation(async (filter: string) =>
-      filter === 'open' || filter === 'all'
-        ? { items: [pendingOb], total: 1, limit: 100, offset: 0 }
-        : { items: [], total: 0, limit: 100, offset: 0 }
-    );
-    render(Clients);
-    await waitFor(() => {
-      expect(screen.getByText('Archived Pending Co')).toBeTruthy();
-    });
-    await fireEvent.click(screen.getByRole('button', { name: 'View' }));
-    await waitFor(() => {
-      expect(screen.getByText('Old Fee')).toBeTruthy();
-    });
-    expect(screen.queryByRole('button', { name: 'Block client' })).toBeNull();
-  });
-
-  it('lists partial missing balance, validates Bank transfer/Other/Extend tab, and keeps client blocked on server reject', async () => {
-    const partialOb = {
-      id: 'ob-p',
-      clientId: 'c-1',
-      clientName: 'Acme Studio',
-      clientPhone: '',
-      serviceId: null,
-      serviceName: '',
-      agreementId: null,
-      estimateId: null,
-      estimateNumber: '',
-      title: 'GST Retainer Partial',
-      amountPaise: 100000,
-      paidPaise: 35000,
-      outstandingPaise: 65000,
-      originalDueDate: '2026-12-10',
-      dueDate: '2026-12-10',
-      overdueDays: 16,
-      status: 'partial',
-      notes: '',
-      extensionCount: 0,
-      periodTags: [],
-      breakdown: [],
-      createdAt: '2026-12-01T00:00:00Z',
-      updatedAt: '2026-12-01T00:00:00Z'
-    };
-    const blockedClient: Client = {
-      ...sampleClient,
-      isBlocked: true,
-      blockedAt: '2026-12-26T00:00:00Z',
-      blockReason: 'Partial unpaid',
-      pendingObligationsCount: 1,
-      pendingBalancePaise: 65000
-    };
-
-    mockListClients.mockResolvedValue({ items: [blockedClient], total: 1, limit: 25, offset: 0 });
-    mockListObligations.mockResolvedValue({ items: [partialOb], total: 1, limit: 100, offset: 0 });
-    mockUnblockClient.mockRejectedValueOnce(new Error('HTTP 409 conflict'));
+    mockListClients.mockResolvedValue({ items: [clientWithPending], total: 1, limit: 25, offset: 0 });
+    mockListObligations.mockResolvedValue({ items: [ob], total: 1, limit: 100, offset: 0 });
+    mockExtendObligation.mockResolvedValueOnce({ obligation: ob, extension: {} });
 
     render(Clients);
     await waitFor(() => {
-      expect(screen.getByText('Acme Studio')).toBeTruthy();
+      expect(screen.getAllByRole('button', { name: 'Remind' }).length).toBeGreaterThanOrEqual(1);
     });
-    await fireEvent.click(screen.getByRole('button', { name: 'View' }));
+
+    await fireEvent.click(screen.getAllByRole('button', { name: 'Remind' })[0]);
+    const remindDialog = await screen.findByRole('dialog');
+    expect(within(remindDialog).getByText('Payment reminder')).toBeTruthy();
+    await fireEvent.click(within(remindDialog).getByRole('button', { name: 'Close' }));
+
+    await fireEvent.click(screen.getAllByRole('button', { name: 'Extend' })[0]);
+    const extDialog = await screen.findByRole('dialog');
+    await fireEvent.input(within(extDialog).getByLabelText('New due date *'), { target: { value: '2027-01-20' } });
+    await fireEvent.click(within(extDialog).getByRole('button', { name: 'Save extension' }));
     await waitFor(() => {
-      expect(screen.getByText(/Client is manually blocked/)).toBeTruthy();
-    });
-
-    await fireEvent.click(screen.getByRole('button', { name: 'Unblock client' }));
-    const dialog = screen.getByRole('dialog');
-    expect(within(dialog).getByText('GST Retainer Partial')).toBeTruthy();
-    expect(within(dialog).getByText('Missing payments (1)')).toBeTruthy();
-    expect(within(dialog).getAllByText(/650/).length).toBeGreaterThanOrEqual(2);
-
-    const methodSelect = within(dialog).getByLabelText(/Payment method/) as HTMLSelectElement;
-    await fireEvent.change(methodSelect, { target: { value: 'bank_transfer' } });
-    await fireEvent.click(within(dialog).getByRole('button', { name: 'Mark paid & Unblock' }));
-    expect(within(dialog).getByText('Reference number is required for Bank transfer payments.')).toBeTruthy();
-
-    await fireEvent.change(methodSelect, { target: { value: 'other' } });
-    await fireEvent.click(within(dialog).getByRole('button', { name: 'Mark paid & Unblock' }));
-    expect(within(dialog).getByText('Reference number is required for Other payments.')).toBeTruthy();
-
-    await fireEvent.input(within(dialog).getByLabelText(/Reference number/), { target: { value: 'CHQ-77' } });
-    await fireEvent.click(within(dialog).getByRole('button', { name: 'Mark paid & Unblock' }));
-    await waitFor(() => {
-      expect(within(dialog).getByText('HTTP 409 conflict')).toBeTruthy();
-    });
-
-    // Switch to Extend & Unblock tab inside the modal and test invalid due date guard
-    await fireEvent.click(within(dialog).getByRole('tab', { name: 'Extend & Unblock' }));
-    await fireEvent.input(within(dialog).getByLabelText('New due date *'), { target: { value: '2026-12-10' } });
-    await fireEvent.click(within(dialog).getByRole('button', { name: 'Extend & Unblock' }));
-    expect(within(dialog).getByText(/New due date must be later than/)).toBeTruthy();
-
-    // Cancelling keeps client blocked
-    await fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
-    expect(screen.getByText(/Client is manually blocked/)).toBeTruthy();
-  });
-
-  it('shows settled state and manually unblocks when blocked client has no remaining open obligations', async () => {
-    const blockedSettled: Client = {
-      ...sampleClient,
-      isBlocked: true,
-      blockedAt: '2026-12-26T00:00:00Z',
-      blockReason: 'Already paid elsewhere',
-      pendingObligationsCount: 0,
-      pendingBalancePaise: 0
-    };
-    mockListClients.mockResolvedValue({ items: [blockedSettled], total: 1, limit: 25, offset: 0 });
-    mockListObligations.mockResolvedValue({ items: [], total: 0, limit: 100, offset: 0 });
-    mockUnblockClient.mockResolvedValueOnce({
-      client: { ...blockedSettled, isBlocked: false, blockedAt: '', blockReason: '' },
-      transaction: null
-    });
-
-    render(Clients);
-    await waitFor(() => {
-      expect(screen.getByText('Acme Studio')).toBeTruthy();
-    });
-    await fireEvent.click(screen.getByRole('button', { name: 'View' }));
-    await waitFor(() => {
-      expect(screen.getByText(/Client is manually blocked/)).toBeTruthy();
-    });
-
-    await fireEvent.click(screen.getByRole('button', { name: 'Unblock client' }));
-    const dialog = screen.getByRole('dialog');
-    expect(within(dialog).getByText('All pending payments are settled. You can unblock this client now.')).toBeTruthy();
-    expect(within(dialog).queryByLabelText(/Payment method/)).toBeNull();
-    expect(within(dialog).queryByLabelText(/Reference number/)).toBeNull();
-
-    await fireEvent.click(within(dialog).getByRole('button', { name: 'Unblock client' }));
-    await waitFor(() => {
-      expect(mockUnblockClient).toHaveBeenCalledWith('c-1', {});
-      expect(screen.queryByText(/Client is manually blocked/)).toBeNull();
+      expect(mockExtendObligation).toHaveBeenCalledWith('ob-1', '2027-01-20', '');
     });
   });
 
-  it('loads open obligations past >100 paid history, clears error on tab switch, and blocks invisible Unicode refs', async () => {
-    const newerOpenOb = {
-      id: 'ob-101',
-      clientId: 'c-1',
-      clientName: 'Acme Studio',
-      clientPhone: '',
-      serviceId: null,
-      serviceName: '',
-      agreementId: null,
-      estimateId: null,
-      estimateNumber: '',
-      title: 'Invoice #101 Pending',
-      amountPaise: 75000,
-      paidPaise: 0,
-      outstandingPaise: 75000,
-      originalDueDate: '2026-12-20',
-      dueDate: '2026-12-20',
-      overdueDays: 6,
-      status: 'pending',
-      notes: '',
-      extensionCount: 0,
-      periodTags: [],
-      breakdown: [],
-      createdAt: '2026-12-20T00:00:00Z',
-      updatedAt: '2026-12-20T00:00:00Z'
-    };
-    const blockedClient: Client = {
-      ...sampleClient,
-      isBlocked: true,
-      blockedAt: '2026-12-26T00:00:00Z',
-      blockReason: 'Old history + new pending',
-      pendingObligationsCount: 1,
-      pendingBalancePaise: 75000
-    };
-
-    mockListClients.mockResolvedValue({ items: [blockedClient], total: 1, limit: 25, offset: 0 });
-    mockListObligations.mockImplementation(async (filter: string) =>
-      filter === 'open'
-        ? { items: [newerOpenOb], total: 1, limit: 100, offset: 0 }
-        : { items: [], total: 105, limit: 100, offset: 0 }
-    );
-    mockUnblockClient.mockRejectedValueOnce(new Error('stale server error'));
-
-    render(Clients);
-    await waitFor(() => {
-      expect(screen.getByText('Acme Studio')).toBeTruthy();
-    });
-    await fireEvent.click(screen.getByRole('button', { name: 'View' }));
-    await waitFor(() => {
-      expect(screen.getByText(/Client is manually blocked/)).toBeTruthy();
-    });
-
-    await fireEvent.click(screen.getByRole('button', { name: 'Unblock client' }));
-    const dialog = screen.getByRole('dialog');
-    expect(within(dialog).getByText('Invoice #101 Pending')).toBeTruthy();
-    expect(within(dialog).getByText('Missing payments (1)')).toBeTruthy();
-    expect(within(dialog).queryByText('All pending payments are settled.')).toBeNull();
-
-    // Invisible Unicode reference is rejected client-side
-    const refInput = within(dialog).getByLabelText(/Reference number/) as HTMLInputElement;
-    await fireEvent.input(refInput, { target: { value: '\u200B' } });
-    await fireEvent.click(within(dialog).getByRole('button', { name: 'Mark paid & Unblock' }));
-    expect(within(dialog).getByText(/unsupported control or invisible characters/)).toBeTruthy();
-    expect(mockUnblockClient).not.toHaveBeenCalled();
-
-    // Server error clears when switching tabs
-    await fireEvent.input(refInput, { target: { value: 'UTR-VALID-101' } });
-    await fireEvent.click(within(dialog).getByRole('button', { name: 'Mark paid & Unblock' }));
-    await waitFor(() => {
-      expect(within(dialog).getByText('stale server error')).toBeTruthy();
-    });
-    await fireEvent.click(within(dialog).getByRole('tab', { name: 'Extend & Unblock' }));
-    expect(within(dialog).queryByText('stale server error')).toBeNull();
-  });
-
-  it('disables unblock payment submit when open list is incomplete vs expectedOpenCount', async () => {
+  it('displays red System Notice banner and red Unblock button on ClientDetail, and disables incomplete unblock batch', async () => {
     const blockedClient: Client = {
       ...sampleClient,
       isBlocked: true,
@@ -618,25 +445,124 @@ describe('Clients page (v0.2.0)', () => {
       pendingBalancePaise: 500000
     };
     mockListClients.mockResolvedValue({ items: [blockedClient], total: 1, limit: 25, offset: 0 });
-    mockListObligations.mockImplementation(async (filter: string) =>
-      filter === 'open'
-        ? { items: [], total: 120, limit: 100, offset: 0 }
-        : { items: [], total: 120, limit: 100, offset: 0 }
-    );
+    mockListObligations.mockResolvedValue({ items: [], total: 120, limit: 100, offset: 0 });
 
     render(Clients);
     await waitFor(() => {
-      expect(screen.getByText('Acme Studio')).toBeTruthy();
+      expect(screen.getAllByRole('button', { name: 'Acme Studio' }).length).toBeGreaterThanOrEqual(1);
     });
-    await fireEvent.click(screen.getByRole('button', { name: 'View' }));
+    await fireEvent.click(screen.getAllByRole('button', { name: 'Acme Studio' })[0]);
     await waitFor(() => {
-      expect(screen.getByText(/Client is manually blocked/)).toBeTruthy();
+      const bannerText = screen.getByText(/System Notice: Access is suspended due to pending payment/);
+      expect(bannerText.closest('[role="status"]')?.className).toContain('border-error/40');
+      expect(bannerText.closest('[role="status"]')?.className).toContain('bg-error/10');
+      expect(bannerText.closest('[role="status"]')?.className).toContain('text-error');
     });
 
-    await fireEvent.click(screen.getByRole('button', { name: 'Unblock client' }));
+    const unblockBtn = screen.getByRole('button', { name: 'Unblock client' });
+    expect(unblockBtn.className).toContain('btn-error');
+
+    await fireEvent.click(unblockBtn);
     const dialog = screen.getByRole('dialog');
     expect(within(dialog).getByText(/Showing 0 of 120 pending payments/)).toBeTruthy();
     const submitBtn = within(dialog).getByRole('button', { name: 'Unblock client' }) as HTMLButtonElement;
     expect(submitBtn.disabled).toBe(true);
+  });
+
+  it('supports AddClientPaymentModal unpaid creation, period tag generation, and partial error when mark-paid fails', async () => {
+    const createdOb = makeObligation({ id: 'ob-unpaid', title: 'Half-Yearly Package — H2 2027', amountPaise: 900000 });
+    mockListClients.mockResolvedValue({ items: [sampleClient], total: 1, limit: 25, offset: 0 });
+    mockCreateObligation
+      .mockResolvedValueOnce(createdOb)
+      .mockResolvedValueOnce(makeObligation({ id: 'ob-partial-err', amountPaise: 400000 }));
+    mockRecordPayment.mockRejectedValueOnce(new Error('UPI gateway timeout'));
+
+    render(Clients);
+    await waitFor(() => {
+      expect(screen.getAllByRole('button', { name: 'Add payment' }).length).toBeGreaterThanOrEqual(1);
+    });
+
+    // 1. Create unpaid 6-Month payment (no recordPayment call)
+    await fireEvent.click(screen.getAllByRole('button', { name: 'Add payment' })[0]);
+    const dialog1 = screen.getByRole('dialog');
+    await fireEvent.click(within(dialog1).getByRole('button', { name: 'Add payment' }));
+    expect(within(dialog1).getByText('Enter a valid positive amount in INR.')).toBeTruthy();
+    expect(mockCreateObligation).not.toHaveBeenCalled();
+
+    await fireEvent.click(within(dialog1).getByRole('button', { name: '6 Months' }));
+    await fireEvent.change(within(dialog1).getByLabelText(/Year/), { target: { value: '2027' } });
+    await fireEvent.change(within(dialog1).getByLabelText(/Half/), { target: { value: '2' } });
+    expect(within(dialog1).getByText('H2 2027 (Jul–Dec)')).toBeTruthy();
+    await fireEvent.input(within(dialog1).getByLabelText(/Amount \(INR\)/), { target: { value: '9000' } });
+    await fireEvent.click(within(dialog1).getByRole('button', { name: 'Add payment' }));
+
+    await waitFor(() => {
+      expect(mockCreateObligation).toHaveBeenCalledWith(
+        expect.objectContaining({
+          clientId: 'c-1',
+          title: 'Half-Yearly Package — H2 2027',
+          amountPaise: 900000,
+          periodTags: ['H2 2027 (Jul–Dec)']
+        })
+      );
+    });
+    expect(mockRecordPayment).not.toHaveBeenCalled();
+
+    // 2. Create 1-Month payment with Mark paid now where createObligation succeeds and recordPayment fails
+    await fireEvent.click(screen.getAllByRole('button', { name: 'Add payment' })[0]);
+    const dialog2 = screen.getByRole('dialog');
+    await fireEvent.click(within(dialog2).getByRole('button', { name: '1 Month' }));
+    await fireEvent.change(within(dialog2).getByLabelText(/Year/), { target: { value: '2027' } });
+    await fireEvent.change(within(dialog2).getByLabelText(/Month/), { target: { value: '2' } });
+    expect(within(dialog2).getByText('Mar 2027')).toBeTruthy();
+    await fireEvent.input(within(dialog2).getByLabelText(/Amount \(INR\)/), { target: { value: '4000' } });
+    await fireEvent.click(within(dialog2).getByLabelText('Mark paid now'));
+    await fireEvent.click(within(dialog2).getByRole('button', { name: 'Save & mark paid' }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(screen.getByRole('alert').textContent).toContain(
+        'Payment created for Acme Studio, but marking it paid failed: UPI gateway timeout'
+      );
+    });
+    expect(mockCreateObligation).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        title: 'Monthly Package — Mar 2027',
+        amountPaise: 400000,
+        periodTags: ['Mar 2027']
+      })
+    );
+  });
+
+  it('opens inline Block confirmation dialog on Clients row and calls blockClient', async () => {
+    const clientWithPending: Client = {
+      ...sampleClient,
+      pendingObligationsCount: 1,
+      pendingBalancePaise: 50000
+    };
+    mockListClients.mockResolvedValue({ items: [clientWithPending], total: 1, limit: 25, offset: 0 });
+    mockBlockClient.mockResolvedValueOnce({ ...clientWithPending, isBlocked: true, blockReason: 'Overdue' });
+
+    render(Clients);
+    await waitFor(() => {
+      expect(screen.getAllByRole('button', { name: 'Block' }).length).toBeGreaterThanOrEqual(1);
+    });
+
+    await fireEvent.click(screen.getAllByRole('button', { name: 'Block' })[0]);
+    const dialog = screen.getByRole('dialog');
+    await fireEvent.input(within(dialog).getByLabelText('Reason (optional)'), { target: { value: '  Overdue  ' } });
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm block' }));
+
+    await waitFor(() => {
+      expect(mockBlockClient).toHaveBeenCalledWith('c-1', { reason: 'Overdue' });
+    });
+  });
+
+  it('displays an error banner when loading clients fails', async () => {
+    mockListClients.mockRejectedValueOnce(new Error('database locked'));
+    render(Clients);
+    await waitFor(() => {
+      expect(screen.getByRole('alert').textContent).toContain('database locked');
+    });
   });
 });

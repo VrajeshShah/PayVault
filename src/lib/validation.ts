@@ -3,7 +3,6 @@ import { AppError } from '../middleware/errors';
 
 export const MAX_NAME_LEN = 160;
 export const MAX_PHONE_LEN = 40;
-export const MAX_EMAIL_BYTES = 254;
 export const MAX_TEXT_LEN = 2000;
 
 export function runeLength(value: string): number {
@@ -12,24 +11,6 @@ export function runeLength(value: string): number {
 
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
 const DECIMAL_INT_RE = /^-?\d+$/;
-
-export function isValidBareEmail(email: string): boolean {
-  if (runeLength(email) > MAX_EMAIL_BYTES) {
-    return false;
-  }
-  if (/[\s<>]/.test(email) || CONTROL_CHAR_RE.test(email)) {
-    return false;
-  }
-  const atIndex = email.indexOf('@');
-  if (atIndex <= 0 || atIndex !== email.lastIndexOf('@') || atIndex === email.length - 1) {
-    return false;
-  }
-  const domain = email.slice(atIndex + 1);
-  if (!domain.includes('.') || domain.startsWith('.') || domain.endsWith('.') || domain.includes('..')) {
-    return false;
-  }
-  return true;
-}
 
 export function assertNoControlChars(field: string, raw: string): void {
   if (CONTROL_CHAR_RE.test(raw)) {

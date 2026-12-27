@@ -16,8 +16,6 @@ import { parseISODate, todayISODate } from '../lib/dates';
 import { generateHexId, normalizePagination, utcNowRFC3339 } from '../lib/db';
 import {
   assertNoControlChars,
-  isValidBareEmail,
-  MAX_EMAIL_BYTES,
   MAX_NAME_LEN,
   MAX_PHONE_LEN,
   MAX_TEXT_LEN,
@@ -36,10 +34,7 @@ const HAS_VISIBLE_ALNUM_RE = /[\p{L}\p{N}]/u;
 interface ClientRow {
   id: string;
   name: string;
-  contact_name: string;
-  email: string;
   phone: string;
-  notes: string;
   status: string;
   is_blocked: number;
   blocked_at: string;
@@ -59,12 +54,12 @@ interface OpenObligationRow {
 }
 
 const CLIENT_BASE_SELECT =
-  "SELECT c.id, c.name, c.contact_name, c.email, c.phone, c.notes, c.status, c.is_blocked, c.blocked_at, c.block_reason, (SELECT COUNT(*) FROM payment_obligations o WHERE o.client_id = c.id AND o.status IN ('pending', 'partial')) AS pending_obligations_count, COALESCE((SELECT SUM(MAX(o.amount_paise - COALESCE((SELECT SUM(pa.amount_paise) FROM payment_allocations pa JOIN transactions t ON t.id = pa.transaction_id WHERE pa.obligation_id = o.id AND t.status = 'recorded'), 0), 0)) FROM payment_obligations o WHERE o.client_id = c.id AND o.status IN ('pending', 'partial')), 0) AS pending_balance_paise, c.created_at, c.updated_at FROM clients c ";
+  "SELECT c.id, c.name, c.phone, c.status, c.is_blocked, c.blocked_at, c.block_reason, (SELECT COUNT(*) FROM payment_obligations o WHERE o.client_id = c.id AND o.status IN ('pending', 'partial')) AS pending_obligations_count, COALESCE((SELECT SUM(MAX(o.amount_paise - COALESCE((SELECT SUM(pa.amount_paise) FROM payment_allocations pa JOIN transactions t ON t.id = pa.transaction_id WHERE pa.obligation_id = o.id AND t.status = 'recorded'), 0), 0)) FROM payment_obligations o WHERE o.client_id = c.id AND o.status IN ('pending', 'partial')), 0) AS pending_balance_paise, c.created_at, c.updated_at FROM clients c ";
 
 const CLIENT_BY_ID_SELECT = CLIENT_BASE_SELECT + 'WHERE c.id = ?';
 
 const SEARCH_PREDICATE =
-  '(instr(lower(c.name), lower(?)) > 0 OR instr(lower(c.contact_name), lower(?)) > 0 OR instr(lower(c.email), lower(?)) > 0)';
+  '(instr(lower(c.name), lower(?)) > 0 OR instr(lower(c.phone), lower(?)) > 0)';
 
 const CLIENT_ORDER_PAGE = 'ORDER BY c.name COLLATE NOCASE, c.id LIMIT ? OFFSET ?';
 
@@ -102,10 +97,7 @@ function mapClientRow(row: ClientRow): Client {
   return {
     id: row.id,
     name: row.name,
-    contactName: row.contact_name,
-    email: row.email,
     phone: row.phone,
-    notes: row.notes,
     status: row.status,
     isBlocked: Number(row.is_blocked) === 1,
     blockedAt: row.blocked_at ?? '',
@@ -118,24 +110,19 @@ function mapClientRow(row: ClientRow): Client {
 }
 
 function validateClientInput(input: ClientInput): ClientInput {
+  assertNoControlChars('client name', input.name);
   const name = input.name.trim();
   if (!name) {
     throw new AppError(400, 'INVALID_INPUT', 'invalid input: client name is required');
   }
   validateMaxRunes('client name', name, MAX_NAME_LEN);
-  const contactName = validateMaxRunes('contact name', input.contactName.trim(), MAX_NAME_LEN);
-  const phone = validateMaxRunes('phone', input.phone.trim(), MAX_PHONE_LEN);
-  const notes = validateMaxRunes('notes', input.notes.trim(), MAX_TEXT_LEN);
-  const email = input.email.trim();
-  if (email !== '') {
-    if (runeLength(email) > MAX_EMAIL_BYTES) {
-      throw new AppError(400, 'INVALID_INPUT', `invalid input: email exceeds ${MAX_EMAIL_BYTES} characters`);
-    }
-    if (!isValidBareEmail(email)) {
-      throw new AppError(400, 'INVALID_INPUT', 'invalid input: email format is invalid');
-    }
+  assertNoControlChars('phone', input.phone);
+  const phone = input.phone.trim();
+  if (!phone) {
+    throw new AppError(400, 'INVALID_INPUT', 'invalid input: mobile number is required');
   }
-  return { name, contactName, email, phone, notes };
+  validateMaxRunes('phone', phone, MAX_PHONE_LEN);
+  return { name, phone };
 }
 
 function buildClientsQuery(filter: ListClientsFilter): {
@@ -159,18 +146,18 @@ function buildClientsQuery(filter: ListClientsFilter): {
 
   if (status === 'blocked') {
     const q = hasSearch ? CLIENT_LIST_QUERIES.blocked_search : CLIENT_LIST_QUERIES.blocked;
-    return { countSql: q.count, selectSql: q.select, params: hasSearch ? [search, search, search] : [] };
+    return { countSql: q.count, selectSql: q.select, params: hasSearch ? [search, search] : [] };
   }
   if (status === 'active' || status === 'archived') {
     const q = hasSearch ? CLIENT_LIST_QUERIES.status_search : CLIENT_LIST_QUERIES.status;
     return {
       countSql: q.count,
       selectSql: q.select,
-      params: hasSearch ? [status, search, search, search] : [status]
+      params: hasSearch ? [status, search, search] : [status]
     };
   }
   const q = hasSearch ? CLIENT_LIST_QUERIES.search : CLIENT_LIST_QUERIES.all;
-  return { countSql: q.count, selectSql: q.select, params: hasSearch ? [search, search, search] : [] };
+  return { countSql: q.count, selectSql: q.select, params: hasSearch ? [search, search] : [] };
 }
 
 export async function listClients(db: D1Database, filter: ListClientsFilter): Promise<ClientPage> {
@@ -202,10 +189,10 @@ export async function createClient(db: D1Database, rawInput: ClientInput): Promi
   const now = utcNowRFC3339();
   await db
     .prepare(
-      `INSERT INTO clients (id, name, contact_name, email, phone, notes, status, is_blocked, blocked_at, block_reason, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, 'active', 0, '', '', ?, ?)`
+      `INSERT INTO clients (id, name, phone, status, is_blocked, blocked_at, block_reason, created_at, updated_at)
+       VALUES (?, ?, ?, 'active', 0, '', '', ?, ?)`
     )
-    .bind(id, input.name, input.contactName, input.email, input.phone, input.notes, now, now)
+    .bind(id, input.name, input.phone, now, now)
     .run();
   return {
     id,
@@ -228,10 +215,10 @@ export async function updateClient(db: D1Database, rawId: string, rawInput: Clie
   const res = await db
     .prepare(
       `UPDATE clients
-       SET name = ?, contact_name = ?, email = ?, phone = ?, notes = ?, updated_at = ?
+       SET name = ?, phone = ?, updated_at = ?
        WHERE id = ?`
     )
-    .bind(input.name, input.contactName, input.email, input.phone, input.notes, now, id)
+    .bind(input.name, input.phone, now, id)
     .run();
   if (Number(res.meta?.changes ?? 0) === 0) {
     throw new AppError(404, 'NOT_FOUND', 'record not found');

@@ -30,7 +30,7 @@
   let validationError = $state('');
 
   const clientOptions = $derived<SelectOption[]>(
-    clients.map((c) => ({ value: c.id, label: c.name, meta: c.contactName || c.phone || '' }))
+    clients.map((c) => ({ value: c.id, label: c.name, meta: c.phone || '' }))
   );
 
   const clientEstimateOptions = $derived<SelectOption[]>(
@@ -134,7 +134,7 @@
 <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" role="presentation">
   <div role="dialog" aria-modal="true" aria-labelledby="obligation-form-title" class="pv-panel flex max-h-[92vh] w-full max-w-lg flex-col shadow-2xl">
     <div class="border-b pv-divider px-5 py-4">
-      <h2 id="obligation-form-title" class="text-[15px] font-semibold">New payment</h2>
+      <h2 id="obligation-form-title" class="text-base font-semibold">New payment</h2>
       <p class="mt-0.5 text-xs pv-muted">Optionally link an estimate and tag the month(s) this payment covers.</p>
     </div>
 
@@ -205,7 +205,7 @@
             <button
               type="button"
               aria-pressed={isMonthSelected(month)}
-              class="rounded border px-2 py-1 text-[11px] font-medium transition-colors {isMonthSelected(month)
+              class="rounded border px-2 py-1 text-xs font-medium transition-colors {isMonthSelected(month)
                 ? 'border-primary bg-primary text-primary-content'
                 : 'pv-divider bg-base-100 pv-muted hover:text-base-content'}"
               onclick={() => toggleMonthTag(month)}
@@ -234,7 +234,7 @@
         {#if periodTags.length > 0}
           <div class="flex flex-wrap gap-1.5 pt-1">
             {#each periodTags as tag (tag)}
-              <span class="inline-flex items-center gap-1 rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
+              <span class="inline-flex items-center gap-1 rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
                 {tag}
                 <button type="button" class="hover:opacity-70" onclick={() => removeTag(tag)} aria-label="Remove {tag}">×</button>
               </span>

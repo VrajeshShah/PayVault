@@ -10,7 +10,15 @@ import type {
 import { parseISODate, todayISODate } from '../lib/dates';
 import { generateHexId, normalizePagination, utcNowRFC3339 } from '../lib/db';
 import { MAX_AMOUNT_PAISE, validatePositivePaise } from '../lib/money';
-import { assertNoControlChars, MAX_NAME_LEN, MAX_TEXT_LEN, requireTrimmedId, validateMaxRunes } from '../lib/validation';
+import {
+  assertNoControlChars,
+  MAX_NAME_LEN,
+  MAX_PHONE_LEN,
+  MAX_TEXT_LEN,
+  requireTrimmedId,
+  runeLength,
+  validateMaxRunes
+} from '../lib/validation';
 import { AppError } from '../middleware/errors';
 import { resolvePeriodCustomDays } from './catalog';
 
@@ -20,7 +28,7 @@ const EDITABLE_STATUSES = new Set<string>(['draft', 'sent', 'approved', 'decline
 interface EstimateRow {
   id: string;
   estimate_number: string;
-  client_id: string;
+  client_id: string | null;
   client_name: string;
   client_phone: string;
   title: string;
@@ -45,24 +53,46 @@ interface EstimateItemRow {
 }
 
 const ESTIMATE_BASE_SELECT =
-  'SELECT e.id, e.estimate_number, e.client_id, c.name AS client_name, c.phone AS client_phone, e.title, e.billing_term, e.custom_days, e.status, e.total_paise, e.due_date, e.notes, e.approved_at, e.created_at, e.updated_at FROM estimates e JOIN clients c ON c.id = e.client_id ';
+  "SELECT e.id, e.estimate_number, e.client_id, COALESCE(NULLIF(e.prospect_name, ''), c.name, '') AS client_name, COALESCE(NULLIF(e.prospect_phone, ''), c.phone, '') AS client_phone, e.title, e.billing_term, e.custom_days, e.status, e.total_paise, e.due_date, e.notes, e.approved_at, e.created_at, e.updated_at FROM estimates e LEFT JOIN clients c ON c.id = e.client_id ";
+
+const ESTIMATE_SEARCH_PREDICATE =
+  "(instr(lower(COALESCE(NULLIF(e.prospect_name, ''), c.name, '')), lower(?)) > 0 OR instr(lower(e.title), lower(?)) > 0 OR instr(lower(e.estimate_number), lower(?)) > 0)";
+
+const ESTIMATE_COUNT_BASE = 'SELECT COUNT(*) AS total FROM estimates e LEFT JOIN clients c ON c.id = e.client_id ';
+const ESTIMATE_ORDER_PAGE = 'ORDER BY e.created_at DESC, e.id LIMIT ? OFFSET ?';
 
 const ESTIMATE_LIST_QUERIES = {
   all: {
     count: 'SELECT COUNT(*) AS total FROM estimates e',
-    select: `${ESTIMATE_BASE_SELECT}ORDER BY e.created_at DESC, e.id LIMIT ? OFFSET ?`
+    select: `${ESTIMATE_BASE_SELECT}${ESTIMATE_ORDER_PAGE}`
   },
   status: {
     count: 'SELECT COUNT(*) AS total FROM estimates e WHERE e.status = ?',
-    select: `${ESTIMATE_BASE_SELECT}WHERE e.status = ? ORDER BY e.created_at DESC, e.id LIMIT ? OFFSET ?`
+    select: `${ESTIMATE_BASE_SELECT}WHERE e.status = ? ${ESTIMATE_ORDER_PAGE}`
   },
   client: {
     count: 'SELECT COUNT(*) AS total FROM estimates e WHERE e.client_id = ?',
-    select: `${ESTIMATE_BASE_SELECT}WHERE e.client_id = ? ORDER BY e.created_at DESC, e.id LIMIT ? OFFSET ?`
+    select: `${ESTIMATE_BASE_SELECT}WHERE e.client_id = ? ${ESTIMATE_ORDER_PAGE}`
   },
   both: {
     count: 'SELECT COUNT(*) AS total FROM estimates e WHERE e.client_id = ? AND e.status = ?',
-    select: `${ESTIMATE_BASE_SELECT}WHERE e.client_id = ? AND e.status = ? ORDER BY e.created_at DESC, e.id LIMIT ? OFFSET ?`
+    select: `${ESTIMATE_BASE_SELECT}WHERE e.client_id = ? AND e.status = ? ${ESTIMATE_ORDER_PAGE}`
+  },
+  search: {
+    count: `${ESTIMATE_COUNT_BASE}WHERE ${ESTIMATE_SEARCH_PREDICATE}`,
+    select: `${ESTIMATE_BASE_SELECT}WHERE ${ESTIMATE_SEARCH_PREDICATE} ${ESTIMATE_ORDER_PAGE}`
+  },
+  status_search: {
+    count: `${ESTIMATE_COUNT_BASE}WHERE e.status = ? AND ${ESTIMATE_SEARCH_PREDICATE}`,
+    select: `${ESTIMATE_BASE_SELECT}WHERE e.status = ? AND ${ESTIMATE_SEARCH_PREDICATE} ${ESTIMATE_ORDER_PAGE}`
+  },
+  client_search: {
+    count: `${ESTIMATE_COUNT_BASE}WHERE e.client_id = ? AND ${ESTIMATE_SEARCH_PREDICATE}`,
+    select: `${ESTIMATE_BASE_SELECT}WHERE e.client_id = ? AND ${ESTIMATE_SEARCH_PREDICATE} ${ESTIMATE_ORDER_PAGE}`
+  },
+  both_search: {
+    count: `${ESTIMATE_COUNT_BASE}WHERE e.client_id = ? AND e.status = ? AND ${ESTIMATE_SEARCH_PREDICATE}`,
+    select: `${ESTIMATE_BASE_SELECT}WHERE e.client_id = ? AND e.status = ? AND ${ESTIMATE_SEARCH_PREDICATE} ${ESTIMATE_ORDER_PAGE}`
   }
 } as const;
 
@@ -86,7 +116,7 @@ function mapEstimateRow(row: EstimateRow, items: EstimateItem[]): Estimate {
   return {
     id: row.id,
     estimateNumber: row.estimate_number,
-    clientId: row.client_id,
+    clientId: row.client_id ?? null,
     clientName: row.client_name,
     clientPhone: row.client_phone,
     title: row.title,
@@ -133,7 +163,8 @@ function validateEstimateItems(rawItems: EstimateItemInput[]): {
 }
 
 function validateEstimateInput(input: EstimateInput): {
-  clientId: string;
+  clientName: string;
+  clientPhone: string;
   title: string;
   billingTerm: PeriodType;
   customDays: number | null;
@@ -142,7 +173,14 @@ function validateEstimateInput(input: EstimateInput): {
   items: ReturnType<typeof validateEstimateItems>['items'];
   totalPaise: number;
 } {
-  const clientId = requireTrimmedId(input.clientId, 'client id');
+  assertNoControlChars('client name', input.clientName);
+  const clientName = validateMaxRunes('client name', input.clientName.trim(), MAX_NAME_LEN);
+  if (!clientName) {
+    throw new AppError(400, 'INVALID_INPUT', 'invalid input: client name is required');
+  }
+  const rawPhone = input.clientPhone ?? '';
+  assertNoControlChars('phone', rawPhone);
+  const clientPhone = validateMaxRunes('phone', rawPhone.trim(), MAX_PHONE_LEN);
   assertNoControlChars('title', input.title);
   const title = validateMaxRunes('title', input.title.trim(), MAX_NAME_LEN);
   if (!title) {
@@ -156,7 +194,7 @@ function validateEstimateInput(input: EstimateInput): {
   }
   const notes = validateMaxRunes('notes', (input.notes ?? '').trim(), MAX_TEXT_LEN);
   const { items, totalPaise } = validateEstimateItems(input.items);
-  return { clientId, title, billingTerm, customDays, dueDate, notes, items, totalPaise };
+  return { clientName, clientPhone, title, billingTerm, customDays, dueDate, notes, items, totalPaise };
 }
 
 async function generateEstimateNumber(db: D1Database): Promise<string> {
@@ -202,38 +240,58 @@ async function assertCatalogRefsExist(db: D1Database, catalogIds: string[]): Pro
   }
 }
 
+function buildEstimatesQuery(
+  clientId: string,
+  activeStatus: string,
+  search: string
+): { count: string; select: string; params: string[] } {
+  const hasSearch = search !== '';
+  const searchParams = hasSearch ? [search, search, search] : [];
+  if (clientId && activeStatus) {
+    const spec = hasSearch ? ESTIMATE_LIST_QUERIES.both_search : ESTIMATE_LIST_QUERIES.both;
+    return { count: spec.count, select: spec.select, params: [clientId, activeStatus, ...searchParams] };
+  }
+  if (clientId) {
+    const spec = hasSearch ? ESTIMATE_LIST_QUERIES.client_search : ESTIMATE_LIST_QUERIES.client;
+    return { count: spec.count, select: spec.select, params: [clientId, ...searchParams] };
+  }
+  if (activeStatus) {
+    const spec = hasSearch ? ESTIMATE_LIST_QUERIES.status_search : ESTIMATE_LIST_QUERIES.status;
+    return { count: spec.count, select: spec.select, params: [activeStatus, ...searchParams] };
+  }
+  const spec = hasSearch ? ESTIMATE_LIST_QUERIES.search : ESTIMATE_LIST_QUERIES.all;
+  return { count: spec.count, select: spec.select, params: searchParams };
+}
+
 export async function listEstimates(
   db: D1Database,
   clientIdRaw: string,
   statusRaw: string,
   limitRaw: number,
-  offsetRaw: number
+  offsetRaw: number,
+  searchRaw = ''
 ): Promise<EstimatePage> {
   const { limit, offset } = normalizePagination(limitRaw, offsetRaw);
   const status = statusRaw.trim();
   if (!VALID_ESTIMATE_STATUSES.has(status)) {
     throw new AppError(400, 'INVALID_STATUS', 'invalid status: unsupported estimate status filter');
   }
+  if (runeLength(searchRaw) > MAX_NAME_LEN) {
+    throw new AppError(400, 'INVALID_INPUT', `invalid input: search query exceeds ${MAX_NAME_LEN} characters`);
+  }
+  assertNoControlChars('client id', clientIdRaw);
   const clientId = clientIdRaw.trim() === '' ? '' : requireTrimmedId(clientIdRaw, 'client id');
   const activeStatus = status === 'all' ? '' : status;
+  const search = searchRaw.trim();
 
-  const spec =
-    clientId && activeStatus
-      ? ESTIMATE_LIST_QUERIES.both
-      : clientId
-        ? ESTIMATE_LIST_QUERIES.client
-        : activeStatus
-          ? ESTIMATE_LIST_QUERIES.status
-          : ESTIMATE_LIST_QUERIES.all;
-  const params =
-    clientId && activeStatus ? [clientId, activeStatus] : clientId ? [clientId] : activeStatus ? [activeStatus] : [];
+  const { count, select, params } = buildEstimatesQuery(clientId, activeStatus, search);
 
-  const countRow = await db.prepare(spec.count).bind(...params).first<{ total: number }>();
+  const countRow = await db.prepare(count).bind(...params).first<{ total: number }>();
   const total = Number(countRow?.total ?? 0);
   if (total === 0) {
     return { items: [], total: 0, limit, offset };
   }
-  const { results } = await db.prepare(spec.select).bind(...params, limit, offset).all<EstimateRow>();
+  const { results } = await db.prepare(select).bind(...params, limit, offset).all<EstimateRow>();
   const itemsMap = await loadItemsByEstimateIds(db, results.map((r) => r.id));
   return {
     items: results.map((r) => mapEstimateRow(r, itemsMap.get(r.id) ?? [])),
@@ -256,14 +314,10 @@ export async function getEstimate(db: D1Database, rawId: string): Promise<Estima
 export async function createEstimate(db: D1Database, rawInput: EstimateInput): Promise<Estimate> {
   const clean = validateEstimateInput(rawInput);
   const catalogIds = clean.items.map((i) => i.catalogServiceId).filter((v): v is string => v !== null);
-  const [client, estimateNumber] = await Promise.all([
-    db.prepare('SELECT id, name, phone FROM clients WHERE id = ?').bind(clean.clientId).first<{ id: string; name: string; phone: string }>(),
+  const [estimateNumber] = await Promise.all([
     generateEstimateNumber(db),
     assertCatalogRefsExist(db, catalogIds)
   ]);
-  if (!client) {
-    throw new AppError(404, 'NOT_FOUND', 'client not found');
-  }
 
   const estimateId = generateHexId();
   const now = utcNowRFC3339();
@@ -279,9 +333,22 @@ export async function createEstimate(db: D1Database, rawInput: EstimateInput): P
   const statements: D1PreparedStatement[] = [
     db
       .prepare(
-        "INSERT INTO estimates (id, estimate_number, client_id, title, billing_term, custom_days, status, total_paise, due_date, notes, approved_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, '', ?, ?)"
+        "INSERT INTO estimates (id, estimate_number, client_id, prospect_name, prospect_phone, title, billing_term, custom_days, status, total_paise, due_date, notes, approved_at, created_at, updated_at) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, '', ?, ?)"
       )
-      .bind(estimateId, estimateNumber, clean.clientId, clean.title, clean.billingTerm, clean.customDays, clean.totalPaise, clean.dueDate, clean.notes, now, now)
+      .bind(
+        estimateId,
+        estimateNumber,
+        clean.clientName,
+        clean.clientPhone,
+        clean.title,
+        clean.billingTerm,
+        clean.customDays,
+        clean.totalPaise,
+        clean.dueDate,
+        clean.notes,
+        now,
+        now
+      )
   ];
 
   for (const item of builtItems) {
@@ -298,9 +365,9 @@ export async function createEstimate(db: D1Database, rawInput: EstimateInput): P
   return {
     id: estimateId,
     estimateNumber,
-    clientId: clean.clientId,
-    clientName: client.name,
-    clientPhone: client.phone,
+    clientId: null,
+    clientName: clean.clientName,
+    clientPhone: clean.clientPhone,
     title: clean.title,
     billingTerm: clean.billingTerm,
     customDays: clean.customDays,
@@ -319,26 +386,12 @@ export async function updateEstimate(db: D1Database, rawId: string, rawInput: Es
   const id = requireTrimmedId(rawId, 'estimate id');
   const clean = validateEstimateInput(rawInput);
   const catalogIds = clean.items.map((i) => i.catalogServiceId).filter((v): v is string => v !== null);
-  const [existing, client] = await Promise.all([
+  const [existing] = await Promise.all([
     db.prepare(ESTIMATE_BY_ID_SELECT).bind(id).first<EstimateRow>(),
-    db.prepare('SELECT id, name, phone FROM clients WHERE id = ?').bind(clean.clientId).first<{ id: string; name: string; phone: string }>(),
     assertCatalogRefsExist(db, catalogIds)
   ]);
   if (!existing) {
     throw new AppError(404, 'NOT_FOUND', 'estimate not found');
-  }
-  if (!client) {
-    throw new AppError(404, 'NOT_FOUND', 'client not found');
-  }
-
-  if (existing.client_id !== clean.clientId) {
-    const linked = await db
-      .prepare('SELECT 1 AS hit FROM payment_obligations WHERE estimate_id = ? LIMIT 1')
-      .bind(id)
-      .first<{ hit: number }>();
-    if (linked) {
-      throw new AppError(409, 'CONFLICT', 'cannot change client on an estimate linked to existing payments');
-    }
   }
 
   const now = utcNowRFC3339();
@@ -354,9 +407,20 @@ export async function updateEstimate(db: D1Database, rawId: string, rawInput: Es
   const statements: D1PreparedStatement[] = [
     db
       .prepare(
-        'UPDATE estimates SET client_id = ?, title = ?, billing_term = ?, custom_days = ?, total_paise = ?, due_date = ?, notes = ?, updated_at = ? WHERE id = ?'
+        'UPDATE estimates SET client_id = NULL, prospect_name = ?, prospect_phone = ?, title = ?, billing_term = ?, custom_days = ?, total_paise = ?, due_date = ?, notes = ?, updated_at = ? WHERE id = ?'
       )
-      .bind(clean.clientId, clean.title, clean.billingTerm, clean.customDays, clean.totalPaise, clean.dueDate, clean.notes, now, id),
+      .bind(
+        clean.clientName,
+        clean.clientPhone,
+        clean.title,
+        clean.billingTerm,
+        clean.customDays,
+        clean.totalPaise,
+        clean.dueDate,
+        clean.notes,
+        now,
+        id
+      ),
     db.prepare('DELETE FROM estimate_items WHERE estimate_id = ?').bind(id)
   ];
   for (const item of builtItems) {
@@ -385,9 +449,9 @@ export async function updateEstimate(db: D1Database, rawId: string, rawInput: Es
   return mapEstimateRow(
     {
       ...existing,
-      client_id: clean.clientId,
-      client_name: client.name,
-      client_phone: client.phone,
+      client_id: null,
+      client_name: clean.clientName,
+      client_phone: clean.clientPhone,
       title: clean.title,
       billing_term: clean.billingTerm,
       custom_days: clean.customDays,

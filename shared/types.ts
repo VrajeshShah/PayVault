@@ -22,10 +22,7 @@ export type UnblockPaymentMethod = 'upi' | 'cash' | 'bank_transfer' | 'other';
 export interface Client {
   id: string;
   name: string;
-  contactName: string;
-  email: string;
   phone: string;
-  notes: string;
   status: string;
   isBlocked: boolean;
   blockedAt: string;
@@ -68,10 +65,7 @@ export interface ExtendClientResult {
 
 export interface ClientInput {
   name: string;
-  contactName: string;
-  email: string;
   phone: string;
-  notes: string;
 }
 
 export interface ListClientsFilter {
@@ -173,7 +167,7 @@ export interface EstimateItemInput {
 export interface Estimate {
   id: string;
   estimateNumber: string;
-  clientId: string;
+  clientId: string | null;
   clientName: string;
   clientPhone: string;
   title: string;
@@ -190,7 +184,8 @@ export interface Estimate {
 }
 
 export interface EstimateInput {
-  clientId: string;
+  clientName: string;
+  clientPhone?: string;
   title: string;
   billingTerm: PeriodType;
   customDays?: number | null;

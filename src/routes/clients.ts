@@ -16,10 +16,7 @@ import {
 
 const clientInputSchema = z.strictObject({
   name: z.string(),
-  contactName: z.string().default(''),
-  email: z.string().default(''),
-  phone: z.string().default(''),
-  notes: z.string().default('')
+  phone: z.string()
 });
 
 const clientStatusSchema = z.strictObject({

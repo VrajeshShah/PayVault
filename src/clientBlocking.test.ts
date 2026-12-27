@@ -50,7 +50,8 @@ function createMemoryD1(): TestD1 {
     '0003_payments_mvp.sql',
     '0004_ledger_integrity_triggers.sql',
     '0005_catalog_and_estimates.sql',
-    '0006_client_blocking.sql'
+    '0006_client_blocking.sql',
+    '0007_simplify_clients_and_prospect_estimates.sql'
   ]) {
     raw.exec(loadMigration(file));
     raw.prepare('INSERT INTO d1_migrations (name) VALUES (?)').run(file);
@@ -141,7 +142,7 @@ function makeEnv(db: D1Database): Bindings {
   return {
     DB: db,
     APP_ENV: 'test',
-    APP_VERSION: '0.3.0',
+    APP_VERSION: '0.4.0',
     DATABASE_LABEL: 'cloudflare-d1:payvault-db'
   } as unknown as Bindings;
 }
@@ -149,7 +150,7 @@ function makeEnv(db: D1Database): Bindings {
 async function createTestClient(env: Bindings, name: string): Promise<Client> {
   const res = await app.request(
     '/api/clients',
-    jsonReq('POST', { name, contactName: '', email: '', phone: '', notes: '' }),
+    jsonReq('POST', { name, phone: '+91 9876543210' }),
     env
   );
   expect(res.status).toBe(201);

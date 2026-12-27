@@ -13,43 +13,33 @@
   let { mode, initial = null, submitting = false, serverError = '', onSave, onCancel }: Props = $props();
 
   let name = $state('');
-  let contactName = $state('');
-  let email = $state('');
   let phone = $state('');
-  let notes = $state('');
   let nameError = $state('');
-  let emailError = $state('');
+  let phoneError = $state('');
 
   $effect(() => {
     name = initial?.name ?? '';
-    contactName = initial?.contactName ?? '';
-    email = initial?.email ?? '';
     phone = initial?.phone ?? '';
-    notes = initial?.notes ?? '';
     nameError = '';
-    emailError = '';
+    phoneError = '';
   });
-
-  function isValidEmail(value: string): boolean {
-    return /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(value);
-  }
 
   function validate(): boolean {
     nameError = '';
-    emailError = '';
+    phoneError = '';
     const trimmedName = name.trim();
-    const trimmedEmail = email.trim();
+    const trimmedPhone = phone.trim();
     if (!trimmedName) {
       nameError = 'Client name is required.';
     } else if (trimmedName.length > 160) {
       nameError = 'Client name must be 160 characters or fewer.';
     }
-    if (trimmedEmail.length > 254) {
-      emailError = 'Email must be 254 characters or fewer.';
-    } else if (trimmedEmail && !isValidEmail(trimmedEmail)) {
-      emailError = 'Enter a valid email address.';
+    if (!trimmedPhone) {
+      phoneError = 'Mobile number is required.';
+    } else if (trimmedPhone.length > 40) {
+      phoneError = 'Mobile number must be 40 characters or fewer.';
     }
-    return !nameError && !emailError;
+    return !nameError && !phoneError;
   }
 
   async function handleSubmit(event: SubmitEvent) {
@@ -57,10 +47,7 @@
     if (submitting || !validate()) return;
     await onSave({
       name: name.trim(),
-      contactName: contactName.trim(),
-      email: email.trim(),
-      phone: phone.trim(),
-      notes: notes.trim()
+      phone: phone.trim()
     });
   }
 </script>
@@ -70,14 +57,14 @@
     role="dialog"
     aria-modal="true"
     aria-labelledby="client-form-title"
-    class="pv-panel w-full max-w-lg shadow-xl"
+    class="pv-panel w-full max-w-md shadow-xl"
   >
     <div class="border-b pv-divider px-5 py-4">
       <h2 id="client-form-title" class="text-base font-semibold">
         {mode === 'create' ? 'Add client' : 'Edit client'}
       </h2>
       <p class="mt-0.5 text-xs pv-muted">
-        {mode === 'create' ? 'Create a new local client record.' : 'Update contact details for this client.'}
+        {mode === 'create' ? 'Create a client with name and mobile number.' : 'Update client name or mobile number.'}
       </p>
     </div>
 
@@ -90,7 +77,7 @@
 
       <div>
         <label for="client-name" class="block text-xs font-medium">
-          Name <span class="text-error" aria-hidden="true">*</span>
+          Client name <span class="text-error" aria-hidden="true">*</span>
         </label>
         <input
           id="client-name"
@@ -107,57 +94,23 @@
         {/if}
       </div>
 
-      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <div>
-          <label for="client-contact" class="block text-xs font-medium">Contact name</label>
-          <input
-            id="client-contact"
-            type="text"
-            class="input input-sm mt-1 w-full border pv-divider bg-base-200 text-sm"
-            bind:value={contactName}
-            disabled={submitting}
-            placeholder="Ada Lovelace"
-          />
-        </div>
-        <div>
-          <label for="client-phone" class="block text-xs font-medium">Phone</label>
-          <input
-            id="client-phone"
-            type="tel"
-            class="input input-sm mt-1 w-full border pv-divider bg-base-200 text-sm"
-            bind:value={phone}
-            disabled={submitting}
-            placeholder="+1 555 0100"
-          />
-        </div>
-      </div>
-
       <div>
-        <label for="client-email" class="block text-xs font-medium">Email</label>
+        <label for="client-phone" class="block text-xs font-medium">
+          Mobile number <span class="text-error" aria-hidden="true">*</span>
+        </label>
         <input
-          id="client-email"
-          type="email"
+          id="client-phone"
+          type="tel"
           class="input input-sm mt-1 w-full border pv-divider bg-base-200 text-sm"
-          bind:value={email}
+          bind:value={phone}
           disabled={submitting}
-          aria-invalid={emailError ? 'true' : undefined}
-          placeholder="billing@example.com"
+          aria-required="true"
+          aria-invalid={phoneError ? 'true' : undefined}
+          placeholder="+91 9876543210"
         />
-        {#if emailError}
-          <p role="alert" class="mt-1 text-xs text-error">{emailError}</p>
+        {#if phoneError}
+          <p role="alert" class="mt-1 text-xs text-error">{phoneError}</p>
         {/if}
-      </div>
-
-      <div>
-        <label for="client-notes" class="block text-xs font-medium">Notes</label>
-        <textarea
-          id="client-notes"
-          rows="3"
-          class="textarea textarea-sm mt-1 w-full border pv-divider bg-base-200 text-sm"
-          bind:value={notes}
-          disabled={submitting}
-          placeholder="Optional internal notes"
-        ></textarea>
       </div>
 
       <div class="flex items-center justify-end gap-2 border-t pv-divider pt-4">

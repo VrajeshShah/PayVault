@@ -1,36 +1,29 @@
 <script lang="ts">
   import ClientForm from './ClientForm.svelte';
   import UnblockClientModal from './UnblockClientModal.svelte';
-  import EstimateForm from '../estimates/EstimateForm.svelte';
+  import ExtendClientModal from './ExtendClientModal.svelte';
+  import AddClientPaymentModal, { type AddClientPaymentPayload } from './AddClientPaymentModal.svelte';
   import PaymentReminderModal from '../payments/PaymentReminderModal.svelte';
   import RecordPaymentModal from '../payments/RecordPaymentModal.svelte';
   import {
     blockClient,
-    createEstimate,
+    createObligation,
     extendClient,
     getBusinessProfile,
-    listCatalogServices,
-    listEstimates,
     listObligations,
     recordPayment,
     setClientStatus,
-    setEstimateStatus,
     unblockClient,
     updateClient,
     type BusinessProfile,
-    type CatalogService,
     type Client,
     type ClientInput,
-    type Estimate,
-    type EstimateInput,
     type ExtendClientInput,
     type Obligation,
     type RecordPaymentInput,
     type UnblockClientInput
   } from '../../lib/api';
-  import { openPrintableEstimate } from '../../lib/estimatePdf';
-  import { formatDate, formatINR, formatPeriod } from '../../lib/format';
-  import { buildEstimateWhatsAppMessage, buildWhatsAppUrl } from '../../lib/whatsapp';
+  import { formatDate, formatINR } from '../../lib/format';
 
   interface Props {
     client: Client;
@@ -40,11 +33,9 @@
 
   let { client, onBack, onClientUpdated }: Props = $props();
 
-  let estimates = $state<Estimate[]>([]);
   let obligations = $state<Obligation[]>([]);
   let openObligationsState = $state<Obligation[]>([]);
   let openObligationsTotal = $state(0);
-  let catalogServices = $state<CatalogService[]>([]);
   let business = $state<BusinessProfile | null>(null);
   let loading = $state(true);
   let error = $state('');
@@ -54,8 +45,9 @@
   let showArchiveConfirm = $state(false);
   let showBlockConfirm = $state(false);
   let blockReason = $state('');
-  let unblockModalMode = $state<'pay' | 'extend' | null>(null);
-  let showEstimateForm = $state(false);
+  let showUnblockModal = $state(false);
+  let showExtendModal = $state(false);
+  let showAddPaymentModal = $state(false);
   let payingObligation = $state<Obligation | null>(null);
   let remindingObligation = $state<Obligation | null>(null);
   let submitting = $state(false);
@@ -75,19 +67,15 @@
     loading = true;
     error = '';
     try {
-      const [estPage, obPage, openPage, catalog, profile] = await Promise.all([
-        listEstimates(clientId, 'all', 25, 0),
+      const [obPage, openPage, profile] = await Promise.all([
         listObligations('all', clientId, 100, 0),
         listObligations('open', clientId, 100, 0),
-        listCatalogServices('active'),
         getBusinessProfile()
       ]);
       if (clientId !== client.id) return;
-      estimates = estPage.items;
       obligations = obPage.items;
       openObligationsState = openPage.items;
       openObligationsTotal = openPage.total;
-      catalogServices = catalog;
       business = profile;
     } catch (err) {
       if (clientId !== client.id) return;
@@ -137,29 +125,39 @@
     }
   }
 
-  async function handleCreateEstimate(input: EstimateInput) {
+  async function handleAddClientPayment(payload: AddClientPaymentPayload) {
     submitting = true;
     modalError = '';
+    let created: Obligation | null = null;
     try {
-      const created = await createEstimate(input);
-      showEstimateForm = false;
-      notice = `Created ${created.estimateNumber}.`;
+      created = await createObligation(payload.obligation);
+      if (payload.markPaid && payload.payment) {
+        await recordPayment({
+          clientId: client.id,
+          amountPaise: created.amountPaise,
+          method: payload.payment.method,
+          paidOn: payload.payment.paidOn,
+          reference: payload.payment.reference,
+          notes: payload.payment.notes,
+          allocations: [{ obligationId: created.id, amountPaise: created.amountPaise }]
+        });
+        notice = 'Payment added and marked paid.';
+      } else {
+        notice = 'Payment added.';
+      }
+      showAddPaymentModal = false;
       await loadClientData(client.id);
     } catch (err) {
-      modalError = err instanceof Error ? err.message : 'Unable to create estimate.';
+      const msg = err instanceof Error ? err.message : 'Unable to save payment.';
+      if (created) {
+        showAddPaymentModal = false;
+        await loadClientData(client.id);
+        error = `Payment created, but marking it paid failed: ${msg}`;
+      } else {
+        modalError = msg;
+      }
     } finally {
       submitting = false;
-    }
-  }
-
-  async function handleApproveEstimate(est: Estimate) {
-    error = '';
-    try {
-      await setEstimateStatus(est.id, 'approved');
-      notice = `${est.estimateNumber} approved.`;
-      await loadClientData(client.id);
-    } catch (err) {
-      error = err instanceof Error ? err.message : 'Unable to approve estimate.';
     }
   }
 
@@ -200,7 +198,7 @@
     try {
       const result = await unblockClient(client.id, input);
       onClientUpdated(result.client);
-      unblockModalMode = null;
+      showUnblockModal = false;
       notice = result.transaction
         ? `${result.client.name} paid and unblocked.`
         : `${result.client.name} unblocked.`;
@@ -218,7 +216,7 @@
     try {
       const result = await extendClient(client.id, input);
       onClientUpdated(result.client);
-      unblockModalMode = null;
+      showExtendModal = false;
       notice = `${result.client.name} extended and unblocked.`;
       await loadClientData(client.id);
     } catch (err) {
@@ -234,9 +232,12 @@
     <button type="button" class="btn btn-xs btn-ghost pv-muted" onclick={onBack}>← All clients</button>
     <div class="flex flex-wrap gap-2">
       <button type="button" class="btn btn-xs btn-outline" onclick={() => { modalError = ''; showEditClient = true; }}>Edit client</button>
+      {#if client.status === 'active'}
+        <button type="button" class="btn btn-xs btn-primary" onclick={() => { modalError = ''; showAddPaymentModal = true; }}>Add payment</button>
+      {/if}
       {#if client.isBlocked}
-        <button type="button" class="btn btn-xs btn-outline" onclick={() => { modalError = ''; unblockModalMode = 'extend'; }}>Extend</button>
-        <button type="button" class="btn btn-xs btn-warning" onclick={() => { modalError = ''; unblockModalMode = 'pay'; }}>Unblock client</button>
+        <button type="button" class="btn btn-xs btn-outline" onclick={() => { modalError = ''; showExtendModal = true; }}>Extend</button>
+        <button type="button" class="btn btn-xs btn-error" onclick={() => { modalError = ''; showUnblockModal = true; }}>Unblock client</button>
       {:else if canBlockClient}
         <button type="button" class="btn btn-xs btn-outline btn-error" onclick={() => { modalError = ''; blockReason = ''; showBlockConfirm = true; }}>Block client</button>
       {/if}
@@ -245,7 +246,6 @@
       {:else}
         <button type="button" class="btn btn-xs btn-ghost" onclick={handleToggleClientStatus} disabled={submitting}>Reactivate client</button>
       {/if}
-      <button type="button" class="btn btn-xs btn-primary" onclick={() => { modalError = ''; showEstimateForm = true; }}>New estimate</button>
     </div>
   </div>
 
@@ -254,35 +254,32 @@
       <div>
         <div class="flex flex-wrap items-center gap-2">
           <h2 class="text-lg font-semibold tracking-tight">{client.name}</h2>
-          <span class="rounded-full border px-2 py-0.5 text-[10.5px] font-medium capitalize {client.status === 'active' ? 'border-success/40 bg-success/10 text-success' : 'pv-divider bg-base-300 pv-muted'}">
+          <span class="rounded-full border px-2 py-0.5 text-xs font-medium capitalize {client.status === 'active' ? 'border-success/40 bg-success/10 text-success' : 'pv-divider bg-base-300 pv-muted'}">
             {client.status}
           </span>
           {#if client.isBlocked}
-            <span class="rounded-full border border-warning/50 bg-warning/15 px-2 py-0.5 text-[10.5px] font-medium text-warning">
+            <span class="rounded-full border border-error/40 bg-error/10 px-2 py-0.5 text-xs font-medium text-error">
               Blocked
             </span>
           {/if}
         </div>
-        <p class="mt-1 text-xs pv-muted">
-          {[client.contactName, client.phone, client.email].filter(Boolean).join(' · ') || 'No contact details recorded.'}
+        <p class="mt-1 text-xs pv-muted tabular-nums">
+          {client.phone || 'No mobile number recorded.'}
         </p>
-        {#if client.notes}
-          <p class="mt-2 text-xs pv-muted whitespace-pre-wrap">{client.notes}</p>
-        {/if}
       </div>
     </div>
   </section>
 
   {#if client.isBlocked}
-    <div role="status" class="rounded-md border border-warning/40 bg-warning/10 px-4 py-3 text-xs">
-      <p class="font-medium text-warning">
-        Client is manually blocked{#if client.blockedAt} since {formatDate(client.blockedAt.slice(0, 10))}{/if}.
+    <div role="status" class="rounded-md border border-error/40 bg-error/10 px-4 py-3 text-xs text-error">
+      <p class="font-semibold">
+        System Notice: Access is suspended due to pending payment(s){#if client.blockedAt} since {formatDate(client.blockedAt.slice(0, 10))}{/if}.
       </p>
       {#if client.blockReason}
-        <p class="mt-0.5 pv-muted">Reason: {client.blockReason}</p>
+        <p class="mt-0.5 text-base-content/90">Reason: {client.blockReason}</p>
       {/if}
-      <p class="mt-1 pv-muted">
-        To unblock, pay all pending obligations via UPI, Cash, Bank transfer, or Other — or press Extend to grant a new due date.
+      <p class="mt-1 text-base-content/90">
+        Access will be restored automatically only after full payment verification.
       </p>
     </div>
   {/if}
@@ -295,44 +292,8 @@
   {/if}
 
   {#if loading}
-    <div class="pv-panel p-6 text-center text-xs pv-muted">Loading client estimates and payments...</div>
+    <div class="pv-panel p-6 text-center text-xs pv-muted">Loading client payments...</div>
   {:else}
-    <section class="pv-panel">
-      <div class="flex items-center justify-between border-b pv-divider px-4 py-3">
-        <h3 class="text-sm font-semibold">Estimates</h3>
-        <span class="text-xs pv-muted tabular-nums">{estimates.length} total</span>
-      </div>
-      {#if estimates.length === 0}
-        <div class="p-6 text-center text-xs pv-muted">No estimates yet for {client.name}. Create a package estimate using New estimate.</div>
-      {:else}
-        <div class="divide-y pv-divider">
-          {#each estimates as est (est.id)}
-            <div class="flex flex-wrap items-start justify-between gap-3 px-4 py-3 text-xs">
-              <div class="min-w-0 flex-1 space-y-0.5">
-                <div class="flex flex-wrap items-center gap-2">
-                  <span class="font-mono text-xs pv-muted tabular-nums">{est.estimateNumber}</span>
-                  <span class="rounded-full border pv-divider bg-base-300 px-2 py-0.5 text-[10.5px] capitalize">{est.status}</span>
-                  <span class="rounded border border-primary/40 bg-primary/10 px-1.5 py-0.5 text-[10.5px] text-primary">{formatPeriod(est.billingTerm, est.customDays)}</span>
-                </div>
-                <p class="text-sm font-medium">{est.title}</p>
-                <p class="pv-muted">{est.items.map((i) => i.serviceName).join(', ')}</p>
-              </div>
-              <div class="flex flex-col items-end gap-1.5">
-                <span class="text-sm font-semibold tabular-nums">{formatINR(est.totalPaise)}</span>
-                <div class="flex gap-1">
-                  <button type="button" class="btn btn-xs btn-ghost" onclick={() => openPrintableEstimate(est, business)}>Download PDF</button>
-                  <button type="button" class="btn btn-xs btn-ghost text-success" onclick={() => window.open(buildWhatsAppUrl(client.phone, buildEstimateWhatsAppMessage(est, business)), '_blank', 'noopener,noreferrer')}>WhatsApp</button>
-                  {#if est.status === 'draft' || est.status === 'sent'}
-                    <button type="button" class="btn btn-xs btn-outline" onclick={() => handleApproveEstimate(est)}>Approve</button>
-                  {/if}
-                </div>
-              </div>
-            </div>
-          {/each}
-        </div>
-      {/if}
-    </section>
-
     <section class="pv-panel">
       <div class="flex items-center justify-between border-b pv-divider px-4 py-3">
         <h3 class="text-sm font-semibold">Payments</h3>
@@ -347,7 +308,7 @@
               <div class="min-w-0 flex-1 space-y-1">
                 <div class="flex flex-wrap items-center gap-2">
                   <span class="font-medium text-sm">{item.title}</span>
-                  <span class="rounded-full border pv-divider bg-base-300 px-2 py-0.5 text-[10.5px] capitalize">{item.status}</span>
+                  <span class="rounded-full border pv-divider bg-base-300 px-2 py-0.5 text-xs capitalize">{item.status}</span>
                 </div>
                 {#if item.periodTags.length > 0}
                   <div class="flex flex-wrap gap-1">
@@ -377,12 +338,22 @@
   <ClientForm mode="edit" initial={client} {submitting} serverError={modalError} onSave={handleUpdateClient} onCancel={() => (showEditClient = false)} />
 {/if}
 
+{#if showAddPaymentModal}
+  <AddClientPaymentModal
+    {client}
+    {submitting}
+    serverError={modalError}
+    onSave={handleAddClientPayment}
+    onCancel={() => (showAddPaymentModal = false)}
+  />
+{/if}
+
 {#if showBlockConfirm}
   <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" role="presentation">
     <div role="dialog" aria-modal="true" aria-labelledby="block-client-title" class="pv-panel w-full max-w-sm p-5 shadow-2xl space-y-3">
-      <h2 id="block-client-title" class="text-base font-semibold">Block {client.name}?</h2>
+      <h2 id="block-client-title" class="text-base font-semibold">Apply payment suspension on {client.name}?</h2>
       <p class="text-xs pv-muted">
-        Manually marks this client as blocked due to pending payment(s). It will stay blocked until you unblock or extend it.
+        Suspends account access due to pending payment(s). Access remains suspended until payments are cleared or extended.
       </p>
       {#if modalError}
         <div role="alert" class="rounded-md border border-error/40 bg-error/10 px-3 py-2 text-xs text-error">{modalError}</div>
@@ -408,18 +379,26 @@
   </div>
 {/if}
 
-{#if unblockModalMode}
+{#if showUnblockModal}
   <UnblockClientModal
     {client}
     openObligations={openObligationsState}
     {expectedOpenCount}
-    initialMode={unblockModalMode}
     {submitting}
     serverError={modalError}
     onUnblock={handleUnblockClient}
+    onCancel={() => (showUnblockModal = false)}
+  />
+{/if}
+
+{#if showExtendModal}
+  <ExtendClientModal
+    {client}
+    openObligations={openObligationsState}
+    {submitting}
+    serverError={modalError}
     onExtend={handleExtendClient}
-    onClearError={() => (modalError = '')}
-    onCancel={() => (unblockModalMode = null)}
+    onCancel={() => (showExtendModal = false)}
   />
 {/if}
 
@@ -427,17 +406,13 @@
   <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" role="presentation">
     <div role="alertdialog" aria-modal="true" aria-labelledby="archive-client-title" class="pv-panel w-full max-w-sm p-5 shadow-2xl space-y-3">
       <h2 id="archive-client-title" class="text-base font-semibold">Archive {client.name}?</h2>
-      <p class="text-xs pv-muted">Archived clients keep all estimates and payment history intact and can be reactivated anytime.</p>
+      <p class="text-xs pv-muted">Archived clients keep all payment history intact and can be reactivated anytime.</p>
       <div class="flex justify-end gap-2 pt-2">
         <button type="button" class="btn btn-sm btn-ghost" onclick={() => (showArchiveConfirm = false)} disabled={submitting}>Cancel</button>
         <button type="button" class="btn btn-sm btn-error" onclick={handleToggleClientStatus} disabled={submitting}>Confirm archive</button>
       </div>
     </div>
   </div>
-{/if}
-
-{#if showEstimateForm}
-  <EstimateForm clients={[client]} {catalogServices} initialClientId={client.id} {submitting} serverError={modalError} onSave={handleCreateEstimate} onCancel={() => (showEstimateForm = false)} />
 {/if}
 
 {#if payingObligation}

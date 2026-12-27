@@ -30,8 +30,8 @@ import App from './App.svelte';
 
 const defaultInfo: AppInfo = {
   name: 'PayVault',
-  version: '0.3.0',
-  schemaVersion: 6,
+  version: '0.4.0',
+  schemaVersion: 7,
   databasePath: 'cloudflare-d1:payvault-db',
   theme: 'dark'
 };
@@ -142,7 +142,7 @@ describe('App shell (v0.2.0)', () => {
     await fireEvent.click(nav.getByRole('button', { name: 'Settings' }));
 
     await waitFor(() => {
-      expect(screen.getByText('PayVault · v0.3.0')).toBeTruthy();
+      expect(screen.getByText('PayVault · v0.4.0')).toBeTruthy();
     });
     expect(screen.queryByRole('heading', { name: 'About' })).toBeNull();
     expect(screen.queryByText(/Local-first SQLite/i)).toBeNull();
@@ -189,7 +189,7 @@ describe('App shell (v0.2.0)', () => {
 
     resolveInfo({ ...defaultInfo, theme: 'dark' });
     await waitFor(() => {
-      expect(screen.getByText('PayVault · v0.3.0')).toBeTruthy();
+      expect(screen.getByText('PayVault · v0.4.0')).toBeTruthy();
     });
     expect(document.documentElement.dataset.theme).toBe('light');
   });

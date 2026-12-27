@@ -21,7 +21,8 @@ const estimateItemSchema = z.strictObject({
 });
 
 const estimateInputSchema = z.strictObject({
-  clientId: z.string(),
+  clientName: z.string(),
+  clientPhone: z.string().optional().default(''),
   title: z.string(),
   billingTerm: periodEnum,
   customDays: z.number().int().min(1).max(3650).nullable().optional(),
@@ -42,7 +43,8 @@ estimatesRoutes.get('/', async (c) => {
     c.req.query('clientId') ?? '',
     c.req.query('status') ?? 'all',
     parseIntQueryParam(c.req.query('limit'), DEFAULT_PAGE_LIMIT),
-    parseIntQueryParam(c.req.query('offset'), 0)
+    parseIntQueryParam(c.req.query('offset'), 0),
+    c.req.query('search') ?? ''
   );
   return c.json(page);
 });

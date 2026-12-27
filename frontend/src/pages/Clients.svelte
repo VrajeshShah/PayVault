@@ -1,14 +1,32 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import {
+    blockClient,
     createClient,
+    createObligation,
+    extendClient,
+    extendObligation,
+    getBusinessProfile,
     listClients,
+    listObligations,
+    recordPayment,
+    unblockClient,
+    type BusinessProfile,
     type Client,
     type ClientInput,
-    type ClientStatusFilter
+    type ClientStatusFilter,
+    type ExtendClientInput,
+    type Obligation,
+    type UnblockClientInput
   } from '../lib/api';
+  import { formatINR } from '../lib/format';
   import ClientDetail from '../components/clients/ClientDetail.svelte';
   import ClientForm from '../components/clients/ClientForm.svelte';
+  import UnblockClientModal from '../components/clients/UnblockClientModal.svelte';
+  import ExtendClientModal from '../components/clients/ExtendClientModal.svelte';
+  import AddClientPaymentModal, { type AddClientPaymentPayload } from '../components/clients/AddClientPaymentModal.svelte';
+  import ExtendModal from '../components/payments/ExtendModal.svelte';
+  import PaymentReminderModal from '../components/payments/PaymentReminderModal.svelte';
 
   const PAGE_LIMIT = 25;
   const SEARCH_DEBOUNCE_MS = 200;
@@ -28,11 +46,24 @@
   let statusFilter = $state<ClientStatusFilter>('all');
   let loading = $state(true);
   let errorMessage = $state('');
+  let notice = $state('');
 
   let selectedClient = $state<Client | null>(null);
   let showCreateModal = $state(false);
   let creating = $state(false);
   let createError = $state('');
+
+  let actionBusyClientId = $state<string | null>(null);
+  let modalSubmitting = $state(false);
+  let modalError = $state('');
+
+  let paymentClient = $state<Client | null>(null);
+  let blockTarget = $state<Client | null>(null);
+  let blockReason = $state('');
+  let unblockTarget = $state<{ client: Client; openObligations: Obligation[]; expectedOpenCount: number } | null>(null);
+  let extendBlockedTarget = $state<{ client: Client; openObligations: Obligation[] } | null>(null);
+  let extendObligationTarget = $state<Obligation | null>(null);
+  let remindTarget = $state<{ obligation: Obligation; business: BusinessProfile | null } | null>(null);
 
   let searchTimer: ReturnType<typeof setTimeout> | null = null;
   let requestSeq = 0;
@@ -99,12 +130,21 @@
     void loadClients(0, appliedSearch, next);
   }
 
+  function openClientDetail(client: Client) {
+    if (searchTimer) {
+      clearTimeout(searchTimer);
+      searchTimer = null;
+    }
+    selectedClient = client;
+  }
+
   async function handleCreateClient(input: ClientInput) {
     creating = true;
     createError = '';
     try {
       await createClient(input);
       showCreateModal = false;
+      notice = 'Client added.';
       await loadClients(0, appliedSearch, statusFilter);
     } catch (err) {
       createError = formatError(err, 'Unable to create client.');
@@ -121,6 +161,170 @@
   async function handleBackToList() {
     selectedClient = null;
     await loadClients(offset, appliedSearch, statusFilter);
+  }
+
+  async function openRemindAction(client: Client) {
+    actionBusyClientId = client.id;
+    errorMessage = '';
+    try {
+      const [openPage, profile] = await Promise.all([
+        listObligations('open', client.id, 100, 0),
+        getBusinessProfile()
+      ]);
+      if (openPage.items.length === 0) {
+        notice = `${client.name} has no pending payments to remind.`;
+        await loadClients(offset, appliedSearch, statusFilter);
+        return;
+      }
+      remindTarget = { obligation: openPage.items[0], business: profile };
+    } catch (err) {
+      errorMessage = formatError(err, 'Unable to load pending payment for reminder.');
+    } finally {
+      actionBusyClientId = null;
+    }
+  }
+
+  async function openExtendAction(client: Client) {
+    actionBusyClientId = client.id;
+    modalError = '';
+    errorMessage = '';
+    try {
+      const openPage = await listObligations('open', client.id, 100, 0);
+      if (client.isBlocked) {
+        extendBlockedTarget = { client, openObligations: openPage.items };
+      } else if (openPage.items.length > 0) {
+        extendObligationTarget = openPage.items[0];
+      } else {
+        notice = `${client.name} has no pending payments to extend.`;
+      }
+    } catch (err) {
+      errorMessage = formatError(err, 'Unable to load pending payments.');
+    } finally {
+      actionBusyClientId = null;
+    }
+  }
+
+  async function openUnblockAction(client: Client) {
+    actionBusyClientId = client.id;
+    modalError = '';
+    errorMessage = '';
+    try {
+      const openPage = await listObligations('open', client.id, 100, 0);
+      unblockTarget = {
+        client,
+        openObligations: openPage.items,
+        expectedOpenCount: Math.max(openPage.total, client.pendingObligationsCount ?? 0)
+      };
+    } catch (err) {
+      errorMessage = formatError(err, 'Unable to load pending payments.');
+    } finally {
+      actionBusyClientId = null;
+    }
+  }
+
+  async function handleAddPaymentSubmit(payload: AddClientPaymentPayload) {
+    if (!paymentClient) return;
+    const target = paymentClient;
+    modalSubmitting = true;
+    modalError = '';
+    let created: Obligation | null = null;
+    try {
+      created = await createObligation(payload.obligation);
+      if (payload.markPaid && payload.payment) {
+        await recordPayment({
+          clientId: target.id,
+          amountPaise: created.amountPaise,
+          method: payload.payment.method,
+          paidOn: payload.payment.paidOn,
+          reference: payload.payment.reference,
+          notes: payload.payment.notes,
+          allocations: [{ obligationId: created.id, amountPaise: created.amountPaise }]
+        });
+        notice = `Payment added and marked paid for ${target.name}.`;
+      } else {
+        notice = `Payment added for ${target.name}.`;
+      }
+      paymentClient = null;
+      await loadClients(offset, appliedSearch, statusFilter);
+    } catch (err) {
+      const msg = formatError(err, 'Unable to save payment.');
+      if (created) {
+        paymentClient = null;
+        await loadClients(offset, appliedSearch, statusFilter);
+        errorMessage = `Payment created for ${target.name}, but marking it paid failed: ${msg}`;
+      } else {
+        modalError = msg;
+      }
+    } finally {
+      modalSubmitting = false;
+    }
+  }
+
+  async function handleBlockConfirm() {
+    if (!blockTarget) return;
+    modalSubmitting = true;
+    modalError = '';
+    try {
+      const updated = await blockClient(blockTarget.id, { reason: blockReason.trim() });
+      blockTarget = null;
+      blockReason = '';
+      notice = `${updated.name} blocked.`;
+      await loadClients(offset, appliedSearch, statusFilter);
+    } catch (err) {
+      modalError = formatError(err, 'Unable to block client.');
+    } finally {
+      modalSubmitting = false;
+    }
+  }
+
+  async function handleUnblockConfirm(input: UnblockClientInput) {
+    if (!unblockTarget) return;
+    modalSubmitting = true;
+    modalError = '';
+    try {
+      const result = await unblockClient(unblockTarget.client.id, input);
+      unblockTarget = null;
+      notice = result.transaction
+        ? `${result.client.name} paid and unblocked.`
+        : `${result.client.name} unblocked.`;
+      await loadClients(offset, appliedSearch, statusFilter);
+    } catch (err) {
+      modalError = formatError(err, 'Unable to unblock client.');
+    } finally {
+      modalSubmitting = false;
+    }
+  }
+
+  async function handleExtendBlockedConfirm(input: ExtendClientInput) {
+    if (!extendBlockedTarget) return;
+    modalSubmitting = true;
+    modalError = '';
+    try {
+      const result = await extendClient(extendBlockedTarget.client.id, input);
+      extendBlockedTarget = null;
+      notice = `${result.client.name} extended and unblocked.`;
+      await loadClients(offset, appliedSearch, statusFilter);
+    } catch (err) {
+      modalError = formatError(err, 'Unable to extend client due dates.');
+    } finally {
+      modalSubmitting = false;
+    }
+  }
+
+  async function handleExtendObligationConfirm(newDueDate: string, reason: string) {
+    if (!extendObligationTarget) return;
+    modalSubmitting = true;
+    modalError = '';
+    try {
+      await extendObligation(extendObligationTarget.id, newDueDate, reason);
+      extendObligationTarget = null;
+      notice = 'Payment due date extended.';
+      await loadClients(offset, appliedSearch, statusFilter);
+    } catch (err) {
+      modalError = formatError(err, 'Unable to extend due date.');
+    } finally {
+      modalSubmitting = false;
+    }
   }
 
   const rangeStart = $derived(total === 0 ? 0 : offset + 1);
@@ -141,7 +345,7 @@
     <header class="flex flex-wrap items-end justify-between gap-4">
       <div>
         <h1 class="text-xl font-semibold tracking-tight">Clients</h1>
-        <p class="mt-1 text-sm pv-muted">Manage client records, contact details, and associated services.</p>
+        <p class="mt-1 text-sm pv-muted">Manage clients, mobile numbers, balances, and quick actions.</p>
       </div>
       <button
         type="button"
@@ -157,7 +361,7 @@
 
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div role="tablist" aria-label="Filter clients by status" class="inline-flex rounded-md border pv-divider bg-base-100 p-0.5">
-        {#each statusTabs as tab}
+        {#each statusTabs as tab (tab.value)}
           <button
             type="button"
             role="tab"
@@ -178,7 +382,7 @@
           id="client-search"
           type="search"
           class="input input-sm w-full border pv-divider bg-base-100 text-sm"
-          placeholder="Search name, contact, email..."
+          placeholder="Search name or mobile number..."
           value={searchInput}
           oninput={handleSearchInput}
         />
@@ -191,7 +395,13 @@
       </div>
     {/if}
 
-    <section aria-label="Clients list" class="pv-panel">
+    {#if notice}
+      <div role="status" class="rounded-md border border-success/40 bg-success/10 px-4 py-3 text-xs text-success">
+        {notice}
+      </div>
+    {/if}
+
+    <section aria-label="Clients list" class="pv-panel overflow-hidden">
       {#if loading}
         <div class="px-5 py-12 text-center text-sm pv-muted">Loading clients...</div>
       {:else if clients.length === 0}
@@ -202,7 +412,7 @@
           <p class="mt-1 text-sm pv-muted">
             {hasFilters
               ? 'Try clearing your search or selecting a different status filter.'
-              : 'Add your first client to start creating estimates and tracking payments.'}
+              : 'Add your first client to start tracking payments.'}
           </p>
           {#if !hasFilters}
             <button
@@ -218,23 +428,96 @@
           {/if}
         </div>
       {:else}
-        <div class="overflow-x-auto">
+        {#snippet clientActions(client: Client)}
+          {#if (client.pendingObligationsCount ?? 0) > 0}
+            <button
+              type="button"
+              class="btn btn-xs btn-ghost text-success"
+              disabled={actionBusyClientId === client.id}
+              onclick={() => openRemindAction(client)}
+            >
+              Remind
+            </button>
+          {/if}
+          {#if client.status === 'active'}
+            <button
+              type="button"
+              class="btn btn-xs btn-outline border pv-divider"
+              disabled={actionBusyClientId === client.id}
+              onclick={() => {
+                modalError = '';
+                paymentClient = client;
+              }}
+            >
+              Add payment
+            </button>
+          {/if}
+          {#if client.isBlocked || (client.pendingObligationsCount ?? 0) > 0}
+            <button
+              type="button"
+              class="btn btn-xs btn-outline border pv-divider"
+              disabled={actionBusyClientId === client.id}
+              onclick={() => openExtendAction(client)}
+            >
+              Extend
+            </button>
+          {/if}
+          {#if client.isBlocked}
+            <button
+              type="button"
+              class="btn btn-xs btn-error"
+              disabled={actionBusyClientId === client.id}
+              onclick={() => openUnblockAction(client)}
+            >
+              Unblock
+            </button>
+          {:else if client.status === 'active' && (client.pendingObligationsCount ?? 0) > 0}
+            <button
+              type="button"
+              class="btn btn-xs btn-outline btn-error"
+              disabled={actionBusyClientId === client.id}
+              onclick={() => {
+                modalError = '';
+                blockReason = '';
+                blockTarget = client;
+              }}
+            >
+              Block
+            </button>
+          {/if}
+        {/snippet}
+
+        <div class="hidden md:block">
           <table class="table table-sm w-full">
             <thead>
               <tr class="border-b pv-divider text-xs font-medium uppercase tracking-wide pv-muted">
-                <th class="px-5 py-3">Name</th>
-                <th class="px-4 py-3">Contact</th>
-                <th class="px-4 py-3">Email</th>
+                <th class="px-5 py-3">Client</th>
+                <th class="px-4 py-3">Pending</th>
                 <th class="px-4 py-3">Status</th>
-                <th class="px-5 py-3 text-right">Action</th>
+                <th class="px-5 py-3 text-right">Actions</th>
               </tr>
             </thead>
             <tbody class="divide-y pv-divider">
               {#each clients as client (client.id)}
                 <tr class="hover:bg-base-200/50">
-                  <td class="px-5 py-3 font-medium text-base-content">{client.name}</td>
-                  <td class="px-4 py-3 text-sm pv-muted">{client.contactName || '—'}</td>
-                  <td class="px-4 py-3 text-sm pv-muted">{client.email || '—'}</td>
+                  <td class="px-5 py-3">
+                    <button
+                      type="button"
+                      class="text-left font-medium text-base-content hover:text-primary hover:underline"
+                      onclick={() => openClientDetail(client)}
+                    >
+                      {client.name}
+                    </button>
+                    <p class="mt-0.5 text-xs pv-muted tabular-nums">{client.phone || '—'}</p>
+                  </td>
+                  <td class="px-4 py-3 text-xs tabular-nums">
+                    {#if (client.pendingObligationsCount ?? 0) > 0}
+                      <span class="font-semibold text-base-content">{formatINR(client.pendingBalancePaise ?? 0)}</span>
+                      <span class="ml-1 pv-muted">({client.pendingObligationsCount})</span>
+                    {:else}
+                      <span class="pv-muted">—</span>
+                    {/if}
+                  </td>
                   <td class="px-4 py-3">
                     <div class="flex flex-wrap items-center gap-1.5">
                       <span
@@ -245,26 +528,16 @@
                         {client.status === 'archived' ? 'Archived' : 'Active'}
                       </span>
                       {#if client.isBlocked}
-                        <span class="inline-flex items-center rounded-full border border-warning/50 bg-warning/15 px-2 py-0.5 text-xs font-medium text-warning">
+                        <span class="inline-flex items-center rounded-full border border-error/40 bg-error/10 px-2 py-0.5 text-xs font-medium text-error">
                           Blocked
                         </span>
                       {/if}
                     </div>
                   </td>
-                  <td class="px-5 py-3 text-right">
-                    <button
-                      type="button"
-                      class="btn btn-xs btn-outline border pv-divider"
-                      onclick={() => {
-                        if (searchTimer) {
-                          clearTimeout(searchTimer);
-                          searchTimer = null;
-                        }
-                        selectedClient = client;
-                      }}
-                    >
-                      View
-                    </button>
+                  <td class="px-5 py-3">
+                    <div class="flex flex-wrap items-center justify-end gap-1.5">
+                      {@render clientActions(client)}
+                    </div>
                   </td>
                 </tr>
               {/each}
@@ -272,7 +545,52 @@
           </table>
         </div>
 
-        <div class="flex flex-wrap items-center justify-between gap-2 border-t pv-divider px-5 py-3 text-xs pv-muted">
+        <div class="divide-y pv-divider md:hidden">
+          {#each clients as client (client.id)}
+            <div class="space-y-2.5 px-4 py-3">
+              <div class="flex items-start justify-between gap-2">
+                <div class="min-w-0 flex-1">
+                  <button
+                    type="button"
+                    class="block max-w-full truncate text-left text-sm font-medium text-base-content hover:text-primary hover:underline"
+                    onclick={() => openClientDetail(client)}
+                  >
+                    {client.name}
+                  </button>
+                  <p class="mt-0.5 text-xs pv-muted tabular-nums">{client.phone || '—'}</p>
+                </div>
+                <div class="flex shrink-0 flex-wrap justify-end gap-1">
+                  <span
+                    class="inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium {client.status === 'archived'
+                      ? 'pv-divider bg-base-200 pv-muted'
+                      : 'border-success/40 bg-success/10 text-success'}"
+                  >
+                    {client.status === 'archived' ? 'Archived' : 'Active'}
+                  </span>
+                  {#if client.isBlocked}
+                    <span class="inline-flex items-center rounded-full border border-error/40 bg-error/10 px-2 py-0.5 text-xs font-medium text-error">
+                      Blocked
+                    </span>
+                  {/if}
+                </div>
+              </div>
+
+              {#if (client.pendingObligationsCount ?? 0) > 0}
+                <p class="text-xs tabular-nums">
+                  <span class="pv-muted">Pending:</span>
+                  <span class="ml-1 font-semibold text-base-content">{formatINR(client.pendingBalancePaise ?? 0)}</span>
+                  <span class="ml-1 pv-muted">({client.pendingObligationsCount})</span>
+                </p>
+              {/if}
+
+              <div class="flex flex-wrap gap-1.5">
+                {@render clientActions(client)}
+              </div>
+            </div>
+          {/each}
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-2 border-t pv-divider px-4 py-3 text-xs pv-muted md:px-5">
           <span class="tabular-nums">Showing {rangeStart}–{rangeEnd} of {total}</span>
           <div class="flex items-center gap-2">
             <button
@@ -304,6 +622,88 @@
       serverError={createError}
       onSave={handleCreateClient}
       onCancel={() => (showCreateModal = false)}
+    />
+  {/if}
+
+  {#if paymentClient}
+    <AddClientPaymentModal
+      client={paymentClient}
+      submitting={modalSubmitting}
+      serverError={modalError}
+      onSave={handleAddPaymentSubmit}
+      onCancel={() => (paymentClient = null)}
+    />
+  {/if}
+
+  {#if blockTarget}
+    <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" role="presentation">
+      <div role="dialog" aria-modal="true" aria-labelledby="list-block-client-title" class="pv-panel w-full max-w-sm p-5 shadow-2xl space-y-3">
+        <h2 id="list-block-client-title" class="text-base font-semibold">Apply payment suspension on {blockTarget.name}?</h2>
+        <p class="text-xs pv-muted">
+          Suspends account access due to pending payment(s). Access remains suspended until payments are cleared or extended.
+        </p>
+        {#if modalError}
+          <div role="alert" class="rounded-md border border-error/40 bg-error/10 px-3 py-2 text-xs text-error">{modalError}</div>
+        {/if}
+        <div>
+          <label for="list-block-reason" class="block text-xs font-medium">Reason (optional)</label>
+          <input
+            id="list-block-reason"
+            type="text"
+            class="input input-sm mt-1 w-full border pv-divider bg-base-200"
+            placeholder="Pending invoice overdue"
+            bind:value={blockReason}
+            disabled={modalSubmitting}
+          />
+        </div>
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" class="btn btn-sm btn-ghost" onclick={() => (blockTarget = null)} disabled={modalSubmitting}>Cancel</button>
+          <button type="button" class="btn btn-sm btn-error" onclick={handleBlockConfirm} disabled={modalSubmitting}>
+            {modalSubmitting ? 'Blocking...' : 'Confirm block'}
+          </button>
+        </div>
+      </div>
+    </div>
+  {/if}
+
+  {#if unblockTarget}
+    <UnblockClientModal
+      client={unblockTarget.client}
+      openObligations={unblockTarget.openObligations}
+      expectedOpenCount={unblockTarget.expectedOpenCount}
+      submitting={modalSubmitting}
+      serverError={modalError}
+      onUnblock={handleUnblockConfirm}
+      onCancel={() => (unblockTarget = null)}
+    />
+  {/if}
+
+  {#if extendBlockedTarget}
+    <ExtendClientModal
+      client={extendBlockedTarget.client}
+      openObligations={extendBlockedTarget.openObligations}
+      submitting={modalSubmitting}
+      serverError={modalError}
+      onExtend={handleExtendBlockedConfirm}
+      onCancel={() => (extendBlockedTarget = null)}
+    />
+  {/if}
+
+  {#if extendObligationTarget}
+    <ExtendModal
+      obligation={extendObligationTarget}
+      submitting={modalSubmitting}
+      serverError={modalError}
+      onSave={handleExtendObligationConfirm}
+      onCancel={() => (extendObligationTarget = null)}
+    />
+  {/if}
+
+  {#if remindTarget}
+    <PaymentReminderModal
+      obligation={remindTarget.obligation}
+      business={remindTarget.business}
+      onClose={() => (remindTarget = null)}
     />
   {/if}
 {/if}

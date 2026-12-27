@@ -24,6 +24,7 @@ function loadMigration(name: string): string {
 }
 
 interface MockD1 extends D1Database {
+  raw: DatabaseSync;
   queryCount: number;
   resetQueryCount: () => void;
 }
@@ -52,7 +53,8 @@ function createMemoryD1(): MockD1 {
     '0003_payments_mvp.sql',
     '0004_ledger_integrity_triggers.sql',
     '0005_catalog_and_estimates.sql',
-    '0006_client_blocking.sql'
+    '0006_client_blocking.sql',
+    '0007_simplify_clients_and_prospect_estimates.sql'
   ]) {
     raw.exec(loadMigration(file));
     raw.prepare('INSERT INTO d1_migrations (name) VALUES (?)').run(file);
@@ -94,6 +96,7 @@ function createMemoryD1(): MockD1 {
   };
 
   return {
+    raw,
     get queryCount() {
       return queryCount;
     },
@@ -133,7 +136,7 @@ function makeEnv(db: D1Database): Bindings {
   return {
     DB: db,
     APP_ENV: 'test',
-    APP_VERSION: '0.3.0',
+    APP_VERSION: '0.4.0',
     DATABASE_LABEL: 'cloudflare-d1:payvault-db'
   } as unknown as Bindings;
 }
@@ -210,15 +213,13 @@ describe('PayVault v0.2.0 Catalog, Business QR, Decoupled Estimates & Tagged Pay
     expect((await app.request(`/api/catalog/${svc2.id}/status`, jsonReq('PATCH', { status: 'archived' }), env)).status).toBe(200);
     expect((await app.request(`/api/catalog/${svc2.id}/status`, jsonReq('PATCH', { status: 'active' }), env)).status).toBe(200);
 
-    const c1 = (await (await app.request('/api/clients', jsonReq('POST', { name: 'Acme Studio', contactName: 'Ada', email: 'ada@acme.in', phone: '+91 9876543210', notes: '' }), env)).json()) as Client;
-    const c2 = (await (await app.request('/api/clients', jsonReq('POST', { name: 'Beacon Co', contactName: '', email: '', phone: '', notes: '' }), env)).json()) as Client;
-
-    // Create smart package estimate (1_year term at estimate level).
+    // Prospect estimates NEVER create or touch the clients table!
     const estRes = await app.request(
       '/api/estimates',
       jsonReq('POST', {
-        clientId: c1.id,
-        title: 'Annual Compliance Package',
+        clientName: 'Walk-in Prospect',
+        clientPhone: '+91 9988776655',
+        title: 'Prospect Annual Package',
         billingTerm: '1_year',
         dueDate: pastDue,
         notes: 'All-inclusive annual package',
@@ -230,7 +231,142 @@ describe('PayVault v0.2.0 Catalog, Business QR, Decoupled Estimates & Tagged Pay
       env
     );
     expect(estRes.status).toBe(201);
-    const est = (await estRes.json()) as Estimate;
+    const prospectEst = (await estRes.json()) as Estimate;
+    expect(prospectEst.clientId).toBeNull();
+    expect(prospectEst.clientName).toBe('Walk-in Prospect');
+    expect(prospectEst.clientPhone).toBe('+91 9988776655');
+    expect(prospectEst.billingTerm).toBe('1_year');
+    expect(prospectEst.totalPaise).toBe(100000);
+    expect(prospectEst.status).toBe('draft');
+
+    // Confirm clients table is completely untouched (still 0 rows!).
+    const clientCountAfterProspect = db.raw.prepare('SELECT COUNT(*) AS cnt FROM clients').get() as { cnt: number };
+    expect(Number(clientCountAfterProspect.cnt)).toBe(0);
+
+    // Confirm raw DB row persists client_id = NULL with prospect_name and prospect_phone.
+    const rawProspect = db.raw
+      .prepare('SELECT client_id, prospect_name, prospect_phone FROM estimates WHERE id = ?')
+      .get(prospectEst.id) as { client_id: string | null; prospect_name: string; prospect_phone: string };
+    expect(rawProspect).toEqual({
+      client_id: null,
+      prospect_name: 'Walk-in Prospect',
+      prospect_phone: '+91 9988776655'
+    });
+
+    // Strict schema rejects clientId and blank clientName on POST /api/estimates.
+    expect(
+      (
+        await app.request(
+          '/api/estimates',
+          jsonReq('POST', {
+            clientId: 'forced-client',
+            clientName: 'Should Fail',
+            title: 'Pkg',
+            billingTerm: '1_year',
+            items: [{ serviceName: 'GST', amountPaise: 1000 }]
+          }),
+          env
+        )
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await app.request(
+          '/api/estimates',
+          jsonReq('POST', {
+            clientName: '   ',
+            title: 'Pkg',
+            billingTerm: '1_year',
+            items: [{ serviceName: 'GST', amountPaise: 1000 }]
+          }),
+          env
+        )
+      ).status
+    ).toBe(400);
+
+    // Edit & search prospect estimate without creating clients.
+    const updProspectRes = await app.request(
+      `/api/estimates/${prospectEst.id}`,
+      jsonReq('PUT', {
+        clientName: 'Walk-in Prospect Updated',
+        clientPhone: '',
+        title: 'Prospect Annual Package',
+        billingTerm: '1_year',
+        dueDate: pastDue,
+        notes: 'Updated note',
+        items: [
+          { catalogServiceId: svc1.id, serviceName: 'GST Filing', amountPaise: 60000 },
+          { catalogServiceId: svc2.id, serviceName: 'ITR Filing', amountPaise: 40000 }
+        ]
+      }),
+      env
+    );
+    expect(updProspectRes.status).toBe(200);
+    const updProspect = (await updProspectRes.json()) as Estimate;
+    expect(updProspect.clientId).toBeNull();
+    expect(updProspect.clientName).toBe('Walk-in Prospect Updated');
+    expect(updProspect.clientPhone).toBe('');
+    expect(Number((db.raw.prepare('SELECT COUNT(*) AS cnt FROM clients').get() as { cnt: number }).cnt)).toBe(0);
+
+    // Concurrent prospect estimates must not cross-bleed.
+    const [pEstA, pEstB] = await Promise.all([
+      app.request('/api/estimates', jsonReq('POST', { clientName: 'Prospect Alpha', clientPhone: '111', title: 'Alpha Pkg', billingTerm: '6_months', items: [{ serviceName: 'GST', amountPaise: 1000 }] }), env).then((r) => r.json() as Promise<Estimate>),
+      app.request('/api/estimates', jsonReq('POST', { clientName: 'Prospect Beta', clientPhone: '222', title: 'Beta Pkg', billingTerm: '3_months', items: [{ serviceName: 'ITR', amountPaise: 2000 }] }), env).then((r) => r.json() as Promise<Estimate>)
+    ]);
+    expect(pEstA.clientName).toBe('Prospect Alpha');
+    expect(pEstB.clientName).toBe('Prospect Beta');
+    expect(Number((db.raw.prepare('SELECT COUNT(*) AS cnt FROM clients').get() as { cnt: number }).cnt)).toBe(0);
+
+    // Concurrent PUT /api/estimates/:id must isolate distinct prospect edits without cross-bleeding.
+    await Promise.all([
+      app.request(
+        `/api/estimates/${pEstA.id}`,
+        jsonReq('PUT', { clientName: 'Prospect Alpha Edited', clientPhone: '111-EDIT', title: 'Alpha Pkg v2', billingTerm: '6_months', items: [{ serviceName: 'GST', amountPaise: 1500 }] }),
+        env
+      ),
+      app.request(
+        `/api/estimates/${pEstB.id}`,
+        jsonReq('PUT', { clientName: 'Prospect Beta Edited', clientPhone: '222-EDIT', title: 'Beta Pkg v2', billingTerm: '3_months', items: [{ serviceName: 'ITR', amountPaise: 2500 }] }),
+        env
+      )
+    ]);
+    const [reloadedA, reloadedB] = await Promise.all([
+      app.request(`/api/estimates/${pEstA.id}`, {}, env).then((r) => r.json() as Promise<Estimate>),
+      app.request(`/api/estimates/${pEstB.id}`, {}, env).then((r) => r.json() as Promise<Estimate>)
+    ]);
+    expect(reloadedA).toMatchObject({ clientId: null, clientName: 'Prospect Alpha Edited', clientPhone: '111-EDIT', title: 'Alpha Pkg v2', totalPaise: 1500 });
+    expect(reloadedB).toMatchObject({ clientId: null, clientName: 'Prospect Beta Edited', clientPhone: '222-EDIT', title: 'Beta Pkg v2', totalPaise: 2500 });
+    expect(Number((db.raw.prepare('SELECT COUNT(*) AS cnt FROM clients').get() as { cnt: number }).cnt)).toBe(0);
+
+    // Search estimates by prospect name.
+    const searchEst = (await (await app.request('/api/estimates?search=Alpha', {}, env)).json()) as EstimatePage;
+    expect(searchEst.total).toBe(1);
+    expect(searchEst.items[0]?.id).toBe(pEstA.id);
+
+    // Now create real clients with required phone (no legacy fields).
+    const c1 = (await (await app.request('/api/clients', jsonReq('POST', { name: 'Acme Studio', phone: '+91 9876543210' }), env)).json()) as Client;
+    const c2 = (await (await app.request('/api/clients', jsonReq('POST', { name: 'Beacon Co', phone: '+91 9876500000' }), env)).json()) as Client;
+
+    // Prospect estimate (clientId NULL) cannot be linked to a payment obligation.
+    expect((await app.request('/api/payments/obligations', jsonReq('POST', { clientId: c1.id, estimateId: prospectEst.id, title: 'Prospect link blocked', amountPaise: 5000, dueDate: soonDue }), env)).status).toBe(409);
+
+    // Seed a legacy pre-v0.4.0 linked estimate directly via SQL to verify LEFT JOIN N-1 compatibility.
+    const legacyEstId = 'legacy-est-1';
+    db.raw
+      .prepare(
+        "INSERT INTO estimates (id, estimate_number, client_id, prospect_name, prospect_phone, title, billing_term, custom_days, status, total_paise, due_date, notes, approved_at, created_at, updated_at) VALUES (?, 'EST-2026-LEGACY', ?, '', '', 'Annual Compliance Package', '1_year', NULL, 'draft', 100000, ?, 'All-inclusive annual package', '', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')"
+      )
+      .run(legacyEstId, c1.id, pastDue);
+    db.raw
+      .prepare(
+        "INSERT INTO estimate_items (id, estimate_id, catalog_service_id, service_name, amount_paise, sort_order) VALUES ('leg-i1', ?, ?, 'GST Filing', 60000, 0), ('leg-i2', ?, ?, 'ITR Filing', 40000, 1)"
+      )
+      .run(legacyEstId, svc1.id, legacyEstId, svc2.id);
+
+    const est = (await (await app.request(`/api/estimates/${legacyEstId}`, {}, env)).json()) as Estimate;
+    expect(est.clientId).toBe(c1.id);
+    expect(est.clientName).toBe('Acme Studio');
+    expect(est.clientPhone).toBe('+91 9876543210');
     expect(est.billingTerm).toBe('1_year');
     expect(est.totalPaise).toBe(100000);
     expect(est.status).toBe('draft');
@@ -238,19 +374,7 @@ describe('PayVault v0.2.0 Catalog, Business QR, Decoupled Estimates & Tagged Pay
     // Convert endpoint removed.
     expect((await app.request(`/api/estimates/${est.id}/convert`, jsonReq('POST', {}), env)).status).toBe(404);
 
-    // Edit & approve estimate.
-    expect((await app.request(`/api/estimates/${est.id}`, jsonReq('PUT', {
-      clientId: c1.id,
-      title: 'Annual Compliance Package',
-      billingTerm: '1_year',
-      dueDate: pastDue,
-      notes: 'Updated note',
-      items: [
-        { catalogServiceId: svc1.id, serviceName: 'GST Filing', amountPaise: 60000 },
-        { catalogServiceId: svc2.id, serviceName: 'ITR Filing', amountPaise: 40000 }
-      ]
-    }), env)).status).toBe(200);
-
+    // Approve legacy estimate.
     const approveRes = await app.request(`/api/estimates/${est.id}/status`, jsonReq('PATCH', { status: 'approved' }), env);
     expect(approveRes.status).toBe(200);
     expect(((await approveRes.json()) as Estimate).approvedAt).toBeTruthy();
@@ -266,7 +390,7 @@ describe('PayVault v0.2.0 Catalog, Business QR, Decoupled Estimates & Tagged Pay
     expect((await app.request('/api/payments/obligations', jsonReq('POST', { clientId: c1.id, title: 'Trailing newline tag', amountPaise: 5000, dueDate: soonDue, periodTags: ['Jan 2027\n'] }), env)).status).toBe(400);
     // Reject trailing control characters in catalog name and estimate title before trimming.
     expect((await app.request('/api/catalog', jsonReq('POST', { name: 'Audit\t', billingType: 'recurring' }), env)).status).toBe(400);
-    expect((await app.request('/api/estimates', jsonReq('POST', { clientId: c1.id, title: 'Pkg\n', billingTerm: '1_year', items: [{ serviceName: 'GST', amountPaise: 1000 }] }), env)).status).toBe(400);
+    expect((await app.request('/api/estimates', jsonReq('POST', { clientName: 'Pkg Client', title: 'Pkg\n', billingTerm: '1_year', items: [{ serviceName: 'GST', amountPaise: 1000 }] }), env)).status).toBe(400);
 
     // Create decoupled payment linked to estimate with multi-month tags!
     const ob1Res = await app.request(
@@ -303,9 +427,10 @@ describe('PayVault v0.2.0 Catalog, Business QR, Decoupled Estimates & Tagged Pay
     );
     expect(obExtraRes.status).toBe(201);
 
-    // Disallow reassigning estimate to another client once linked to existing payments (SEC-001).
+    // Disallow clearing/reassigning client_id on a legacy estimate linked to existing payments (SEC-001).
     const reassignRes = await app.request(`/api/estimates/${est.id}`, jsonReq('PUT', {
-      clientId: c2.id,
+      clientName: 'Attempted hijack',
+      clientPhone: '',
       title: 'Attempted hijack',
       billingTerm: '1_year',
       dueDate: pastDue,
@@ -318,6 +443,13 @@ describe('PayVault v0.2.0 Catalog, Business QR, Decoupled Estimates & Tagged Pay
 
     // Manual due-soon obligation for client 2.
     const ob2 = (await (await app.request('/api/payments/obligations', jsonReq('POST', { clientId: c2.id, title: 'DNS Setup', amountPaise: 50000, dueDate: soonDue }), env)).json()) as Obligation;
+
+    // trg_obligations_estimate_client_update_guard rejects linking a NULL-client prospect estimate via UPDATE.
+    expect(() => {
+      db.raw.prepare('UPDATE payment_obligations SET estimate_id = ? WHERE id = ?').run(prospectEst.id, ob2.id);
+    }).toThrow(/estimate does not belong to client/);
+    const ob2AfterGuard = db.raw.prepare('SELECT estimate_id FROM payment_obligations WHERE id = ?').get(ob2.id) as { estimate_id: string | null };
+    expect(ob2AfterGuard.estimate_id).toBeNull();
 
     // Composed clientId + filter query.
     expect(((await (await app.request(`/api/payments/obligations?clientId=${c2.id}&filter=overdue`, {}, env)).json()) as ObligationPage).total).toBe(0);
@@ -359,7 +491,7 @@ describe('PayVault v0.2.0 Catalog, Business QR, Decoupled Estimates & Tagged Pay
     expect(summary.overdueCount).toBe(1);
     expect(summary.overduePaise).toBe(40000);
     expect(summary.recentReceivedPaise).toBe(60000);
-    expect(summary.pendingEstimatesCount).toBe(1);
+    expect(summary.pendingEstimatesCount).toBe(4);
 
     // 12-allocation query budget check.
     const ids: string[] = [];
@@ -382,5 +514,110 @@ describe('PayVault v0.2.0 Catalog, Business QR, Decoupled Estimates & Tagged Pay
     for (const path of ['/api/estimates', '/api/payments/obligations', '/api/payments/transactions']) {
       expect((await app.request(`${path}?clientId=${tooLongId}`, {}, env)).status).toBe(400);
     }
+  });
+
+  it('upgrades a populated 0001-0006 database cleanly through migration 0007 preserving legacy linked estimates and guards', async () => {
+    const raw = new DatabaseSync(':memory:');
+    raw.exec('PRAGMA foreign_keys = ON;');
+    raw.exec(`
+      CREATE TABLE IF NOT EXISTS d1_migrations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT UNIQUE,
+        applied_at TEXT DEFAULT CURRENT_TIMESTAMP
+      );
+    `);
+    for (const file of [
+      '0001_initial_schema.sql',
+      '0002_clients_and_services.sql',
+      '0003_payments_mvp.sql',
+      '0004_ledger_integrity_triggers.sql',
+      '0005_catalog_and_estimates.sql',
+      '0006_client_blocking.sql'
+    ]) {
+      raw.exec(loadMigration(file));
+      raw.prepare('INSERT INTO d1_migrations (name) VALUES (?)').run(file);
+    }
+
+    // Seed pre-v0.4.0 client (with legacy contact_name/email/notes) and legacy linked estimate + item.
+    raw
+      .prepare(
+        "INSERT INTO clients (id, name, contact_name, phone, email, notes, status, is_blocked, blocked_at, block_reason, created_at, updated_at) VALUES ('leg-c1', 'Legacy Corp', 'Old Lead', '+91 9000000111', 'old@legacy.test', 'drop me', 'active', 0, '', '', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')"
+      )
+      .run();
+    raw
+      .prepare(
+        "INSERT INTO estimates (id, estimate_number, client_id, title, billing_term, custom_days, status, total_paise, due_date, notes, approved_at, created_at, updated_at) VALUES ('leg-e1', 'EST-2026-PRE-0001', 'leg-c1', 'Pre-v040 Annual', '1_year', NULL, 'approved', 50000, '2027-01-01', 'Legacy note', '2026-01-02T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-02T00:00:00Z')"
+      )
+      .run();
+    raw
+      .prepare(
+        "INSERT INTO estimate_items (id, estimate_id, catalog_service_id, service_name, amount_paise, sort_order) VALUES ('leg-ei1', 'leg-e1', NULL, 'Legacy GST', 50000, 0)"
+      )
+      .run();
+
+    // Apply migration 0007.
+    raw.exec(loadMigration('0007_simplify_clients_and_prospect_estimates.sql'));
+
+    const clientCols = (raw.prepare('PRAGMA table_info(clients)').all() as Array<{ name: string }>).map((c) => c.name);
+    expect(clientCols).toContain('id');
+    expect(clientCols).toContain('name');
+    expect(clientCols).toContain('phone');
+    expect(clientCols).not.toContain('contact_name');
+    expect(clientCols).not.toContain('email');
+    expect(clientCols).not.toContain('notes');
+
+    expect(raw.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+
+    const upgradedEst = raw
+      .prepare('SELECT id, client_id, prospect_name, prospect_phone, total_paise FROM estimates WHERE id = ?')
+      .get('leg-e1') as { id: string; client_id: string | null; prospect_name: string; prospect_phone: string; total_paise: number };
+    expect(upgradedEst).toEqual({
+      id: 'leg-e1',
+      client_id: 'leg-c1',
+      prospect_name: 'Legacy Corp',
+      prospect_phone: '+91 9000000111',
+      total_paise: 50000
+    });
+
+    const upgradedItems = raw.prepare('SELECT service_name, amount_paise FROM estimate_items WHERE estimate_id = ?').all('leg-e1');
+    expect(upgradedItems).toEqual([{ service_name: 'Legacy GST', amount_paise: 50000 }]);
+
+    const triggers = (raw.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'").all() as Array<{ name: string }>).map(
+      (t) => t.name
+    );
+    expect(triggers).toContain('trg_obligations_estimate_client_insert_guard');
+    expect(triggers).toContain('trg_obligations_estimate_client_update_guard');
+    expect(triggers).toContain('trg_estimates_client_reassign_guard');
+
+    // Verify API LEFT JOIN serves the upgraded legacy linked estimate.
+    const upgradeDb = {
+      prepare(sql: string) {
+        const makeStmt = (s: string, bound: unknown[] = []): D1PreparedStatement => ({
+          bind: (...values: unknown[]) => makeStmt(s, values),
+          first: async <T = Record<string, unknown>>() => ((raw.prepare(s).get(...(bound as never[])) ?? null) as T | null),
+          all: async <T = Record<string, unknown>>() => ({ results: raw.prepare(s).all(...(bound as never[])) as T[], success: true, meta: { duration: 0 } }) as D1Result<T>,
+          run: async () => {
+            const info = raw.prepare(s).run(...(bound as never[]));
+            return { results: [], success: true, meta: { duration: 0, changes: Number(info.changes), last_row_id: Number(info.lastInsertRowid) } } as D1Result;
+          }
+        }) as unknown as D1PreparedStatement;
+        return makeStmt(sql);
+      }
+    } as unknown as D1Database;
+
+    const estRes = await app.request('/api/estimates/leg-e1', {}, makeEnv(upgradeDb));
+    expect(estRes.status).toBe(200);
+    const estJson = (await estRes.json()) as Estimate;
+    expect(estJson).toMatchObject({
+      id: 'leg-e1',
+      clientId: 'leg-c1',
+      clientName: 'Legacy Corp',
+      clientPhone: '+91 9000000111',
+      totalPaise: 50000
+    });
+    expect(estJson.items).toHaveLength(1);
+
+    const badClientFilter = await app.request('/api/estimates?clientId=%0C', {}, makeEnv(upgradeDb));
+    expect(badClientFilter.status).toBe(400);
   });
 });

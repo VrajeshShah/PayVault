@@ -11,6 +11,7 @@ function loadMigration(name: string): string {
 }
 
 interface MockD1 extends D1Database {
+  raw: DatabaseSync;
   queryCount: number;
   resetQueryCount: () => void;
 }
@@ -32,7 +33,8 @@ function createMemoryD1(applyMigrations = true): MockD1 {
       '0003_payments_mvp.sql',
       '0004_ledger_integrity_triggers.sql',
       '0005_catalog_and_estimates.sql',
-      '0006_client_blocking.sql'
+      '0006_client_blocking.sql',
+      '0007_simplify_clients_and_prospect_estimates.sql'
     ]) {
       raw.exec(loadMigration(file));
       raw.prepare('INSERT INTO d1_migrations (name) VALUES (?)').run(file);
@@ -74,6 +76,7 @@ function createMemoryD1(applyMigrations = true): MockD1 {
   };
 
   return {
+    raw,
     get queryCount() {
       return queryCount;
     },
@@ -104,7 +107,7 @@ function makeEnv(db: MockD1): Bindings {
   return {
     DB: db,
     APP_ENV: 'test',
-    APP_VERSION: '0.3.0',
+    APP_VERSION: '0.4.0',
     DATABASE_LABEL: 'cloudflare-d1:payvault-db',
     ASSETS: {
       fetch: async () => new Response('<html><body>SPA</body></html>', { status: 200, headers: { 'Content-Type': 'text/html' } })
@@ -138,7 +141,7 @@ describe('PayVault Worker API (M1 + M2 parity)', () => {
 
     const huge = await app.request(
       '/api/clients',
-      jsonReq('POST', { name: 'x'.repeat(70000), contactName: '', email: '', phone: '', notes: '' }),
+      jsonReq('POST', { name: 'x'.repeat(70000), phone: '9876543210' }),
       env
     );
     expect(huge.status).toBe(413);
@@ -194,8 +197,8 @@ describe('PayVault Worker API (M1 + M2 parity)', () => {
     const info = (await infoRes.json()) as AppInfo;
     expect(info).toEqual({
       name: 'PayVault',
-      version: '0.3.0',
-      schemaVersion: 6,
+      version: '0.4.0',
+      schemaVersion: 7,
       databasePath: 'cloudflare-d1:payvault-db',
       theme: 'dark'
     });
@@ -219,38 +222,84 @@ describe('PayVault Worker API (M1 + M2 parity)', () => {
     expect(await after.json()).toEqual({ theme: 'light' });
   });
 
-  it('supports client CRUD, validation, LIKE wildcard escaping, pagination clamping, and query budget', async () => {
+  it('supports simple client CRUD, strict schema, phone search, LIKE escaping, pagination clamping, and query budget', async () => {
     const db = createMemoryD1();
     const env = makeEnv(db);
 
-    const badEmail = await app.request(
+    // Verify migration 0007 dropped legacy contact_name, email, and notes columns from clients.
+    const clientColumns = (db.raw.prepare('PRAGMA table_info(clients)').all() as Array<{ name: string }>).map(
+      (col) => col.name
+    );
+    expect(clientColumns).toContain('name');
+    expect(clientColumns).toContain('phone');
+    expect(clientColumns).not.toContain('contact_name');
+    expect(clientColumns).not.toContain('email');
+    expect(clientColumns).not.toContain('notes');
+
+    // Reject missing phone key, blank name, and control characters on POST /api/clients.
+    for (const badBody of [
+      { name: 'Alice' },
+      { name: '   ', phone: '+91 9000000001' },
+      { name: 'Alice\nBob', phone: '+91 9000000001' },
+      { name: 'Alice', phone: '+91\x009000000001' },
+      { name: 'Alice\t', phone: '+91 9000000001' }
+    ]) {
+      const badRes = await app.request('/api/clients', jsonReq('POST', badBody), env);
+      expect(badRes.status).toBe(400);
+    }
+
+    const missingPhone = await app.request(
       '/api/clients',
-      jsonReq('POST', { name: 'Alice', contactName: '', email: 'Alice <a@b.com>', phone: '', notes: '' }),
+      jsonReq('POST', { name: 'Alice', phone: '   ' }),
       env
     );
-    expect(badEmail.status).toBe(400);
-    expect((await badEmail.json()).error.message).toBe('invalid input: email format is invalid');
+    expect(missingPhone.status).toBe(400);
+    expect(((await missingPhone.json()) as { error: { message: string } }).error.message).toBe(
+      'invalid input: mobile number is required'
+    );
+
+    const extraField = await app.request(
+      '/api/clients',
+      jsonReq('POST', { name: 'Alice', phone: '+91 9000000001', email: 'a@b.com' }),
+      env
+    );
+    expect(extraField.status).toBe(400);
+
+    const legacyContact = await app.request(
+      '/api/clients',
+      jsonReq('POST', { name: 'Alice', phone: '+91 9000000001', contactName: 'Lead' }),
+      env
+    );
+    expect(legacyContact.status).toBe(400);
+
+    const legacyNotes = await app.request(
+      '/api/clients',
+      jsonReq('POST', { name: 'Alice', phone: '+91 9000000001', notes: 'hi' }),
+      env
+    );
+    expect(legacyNotes.status).toBe(400);
 
     const createdRes = await app.request(
       '/api/clients',
       jsonReq('POST', {
         name: '  Special 100%_Name  ',
-        contactName: 'Owner',
-        email: 'owner@example.com',
-        phone: '12345',
-        notes: 'note'
+        phone: '  +91 9876543210  '
       }),
       env
     );
     expect(createdRes.status).toBe(201);
     const created = (await createdRes.json()) as Client;
     expect(created.name).toBe('Special 100%_Name');
+    expect(created.phone).toBe('+91 9876543210');
     expect(created.status).toBe('active');
     expect(created.id).toMatch(/^[0-9a-f]{32}$/);
+    expect('contactName' in created).toBe(false);
+    expect('email' in created).toBe(false);
+    expect('notes' in created).toBe(false);
 
     await app.request(
       '/api/clients',
-      jsonReq('POST', { name: 'Special 1000XName', contactName: '', email: '', phone: '', notes: '' }),
+      jsonReq('POST', { name: 'Special 1000XName', phone: '+91 9111122222' }),
       env
     );
 
@@ -263,6 +312,12 @@ describe('PayVault Worker API (M1 + M2 parity)', () => {
     expect(page.offset).toBe(0);
     expect(page.total).toBe(1);
     expect(page.items[0]?.id).toBe(created.id);
+
+    const phoneSearch = (await (
+      await app.request('/api/clients?search=987654&status=all', {}, env)
+    ).json()) as ClientPage;
+    expect(phoneSearch.total).toBe(1);
+    expect(phoneSearch.items[0]?.id).toBe(created.id);
 
     const emptyRes = await app.request('/api/clients?search=no-such-client', {}, env);
     const emptyPage = (await emptyRes.json()) as ClientPage;
@@ -280,16 +335,30 @@ describe('PayVault Worker API (M1 + M2 parity)', () => {
     const badStatus = await app.request('/api/clients?status=deleted', {}, env);
     expect(badStatus.status).toBe(400);
 
+    for (const badPut of [
+      { name: 'Path\\Name', phone: '999', notes: 'nope' },
+      { name: 'Path\\Name', phone: '999', email: 'nope@example.com' },
+      { name: 'Path\\Name', phone: '999', contactName: 'nope' },
+      { name: 'Path\\Name', phone: '   ' },
+      { name: 'Path\\Name' },
+      { name: 'Bad\nName', phone: '999' },
+      { name: 'Path\\Name', phone: '999\x00' }
+    ]) {
+      const rejectPut = await app.request(`/api/clients/${created.id}`, jsonReq('PUT', badPut), env);
+      expect(rejectPut.status).toBe(400);
+    }
+
     const fetched = (await (await app.request(`/api/clients/${created.id}`, {}, env)).json()) as Client;
     expect(fetched.id).toBe(created.id);
     const updatedClient = (await (
       await app.request(
         `/api/clients/${created.id}`,
-        jsonReq('PUT', { name: 'Path\\Name', contactName: 'Lead', email: 'lead@example.com', phone: '999', notes: 'upd' }),
+        jsonReq('PUT', { name: 'Path\\Name', phone: '999' }),
         env
       )
     ).json()) as Client;
     expect(updatedClient.name).toBe('Path\\Name');
+    expect(updatedClient.phone).toBe('999');
     expect(updatedClient.status).toBe('archived');
 
     // Literal backslash LIKE escaping test.
@@ -306,9 +375,9 @@ describe('PayVault Worker API (M1 + M2 parity)', () => {
       batchStmts.push(
         db
           .prepare(
-            "INSERT INTO clients (id, name, contact_name, email, phone, notes, status, created_at, updated_at) VALUES (?, ?, '', '', '', '', 'active', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')"
+            "INSERT INTO clients (id, name, phone, status, created_at, updated_at) VALUES (?, ?, ?, 'active', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')"
           )
-          .bind(`bulk-${String(i).padStart(3, '0')}`, i % 2 === 0 ? label.toLowerCase() : label)
+          .bind(`bulk-${String(i).padStart(3, '0')}`, i % 2 === 0 ? label.toLowerCase() : label, `90000${String(i).padStart(5, '0')}`)
       );
     }
     await db.batch(batchStmts);
@@ -327,6 +396,22 @@ describe('PayVault Worker API (M1 + M2 parity)', () => {
 
     const unsafeOffset = await app.request('/api/clients?offset=1e20', {}, env);
     expect(unsafeOffset.status).toBe(400);
+
+    // Concurrent distinct-client create/edit isolation.
+    const [pc1, pc2] = await Promise.all([
+      app.request('/api/clients', jsonReq('POST', { name: 'Parallel A', phone: '+91 8000000001' }), env).then((r) => r.json() as Promise<Client>),
+      app.request('/api/clients', jsonReq('POST', { name: 'Parallel B', phone: '+91 8000000002' }), env).then((r) => r.json() as Promise<Client>)
+    ]);
+    await Promise.all([
+      app.request(`/api/clients/${pc1.id}`, jsonReq('PUT', { name: 'Parallel A Edited', phone: '+91 8000000011' }), env),
+      app.request(`/api/clients/${pc2.id}`, jsonReq('PUT', { name: 'Parallel B Edited', phone: '+91 8000000022' }), env)
+    ]);
+    const [checkA, checkB] = await Promise.all([
+      app.request(`/api/clients/${pc1.id}`, {}, env).then((r) => r.json() as Promise<Client>),
+      app.request(`/api/clients/${pc2.id}`, {}, env).then((r) => r.json() as Promise<Client>)
+    ]);
+    expect(checkA).toMatchObject({ name: 'Parallel A Edited', phone: '+91 8000000011' });
+    expect(checkB).toMatchObject({ name: 'Parallel B Edited', phone: '+91 8000000022' });
 
     // Long search strings (up to MAX_NAME_LEN) including LIKE wildcards must not trigger SQLite LIKE errors.
     const longZeroSearch = await app.request(`/api/clients?search=${'0'.repeat(160)}&status=all&limit=25&offset=0`, {}, env);
@@ -356,7 +441,7 @@ describe('PayVault Worker API (M1 + M2 parity)', () => {
     const c1 = (await (
       await app.request(
         '/api/clients',
-        jsonReq('POST', { name: 'Client One', contactName: '', email: '', phone: '', notes: '' }),
+        jsonReq('POST', { name: 'Client One', phone: '+91 9000011111' }),
         env
       )
     ).json()) as Client;
@@ -364,7 +449,7 @@ describe('PayVault Worker API (M1 + M2 parity)', () => {
     const c2 = (await (
       await app.request(
         '/api/clients',
-        jsonReq('POST', { name: 'Client Two', contactName: '', email: '', phone: '', notes: '' }),
+        jsonReq('POST', { name: 'Client Two', phone: '+91 9000022222' }),
         env
       )
     ).json()) as Client;

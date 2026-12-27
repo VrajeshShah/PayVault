@@ -1,6 +1,6 @@
 <script lang="ts">
   import SearchableSelect, { type SelectOption } from '../ui/SearchableSelect.svelte';
-  import type { CatalogService, Client, Estimate, EstimateInput, PeriodType } from '../../lib/api';
+  import type { CatalogService, Estimate, EstimateInput, PeriodType } from '../../lib/api';
   import { formatINR, paiseToInputString, parseRupeesToPaise, PERIOD_TYPE_LABELS, todayISO } from '../../lib/format';
 
   interface DraftItem {
@@ -11,9 +11,7 @@
   }
 
   interface Props {
-    clients: Client[];
     catalogServices: CatalogService[];
-    initialClientId?: string;
     existingEstimate?: Estimate | null;
     submitting: boolean;
     serverError: string;
@@ -22,9 +20,7 @@
   }
 
   let {
-    clients,
     catalogServices,
-    initialClientId = '',
     existingEstimate = null,
     submitting,
     serverError,
@@ -35,9 +31,6 @@
   let nextKey = 1;
   const termOptions: PeriodType[] = ['1_year', '6_months', '3_months', '1_month', 'one_time', 'custom_days'];
 
-  const clientOptions = $derived<SelectOption[]>(
-    clients.map((c) => ({ value: c.id, label: c.name, meta: c.contactName || c.phone || '' }))
-  );
   const serviceOptions = $derived<SelectOption[]>(
     catalogServices.map((s) => ({
       value: s.id,
@@ -67,7 +60,8 @@
     return [makeInitialItem(catalogServices[0])];
   }
 
-  let clientId = $state('');
+  let clientName = $state('');
+  let clientPhone = $state('');
   let title = $state('');
   let billingTerm = $state<PeriodType>('1_year');
   let customDays = $state('90');
@@ -80,7 +74,8 @@
   $effect(() => {
     if (initialized) return;
     initialized = true;
-    clientId = existingEstimate?.clientId || initialClientId || clients[0]?.id || '';
+    clientName = existingEstimate?.clientName ?? '';
+    clientPhone = existingEstimate?.clientPhone ?? '';
     title = existingEstimate?.title ?? '';
     billingTerm = existingEstimate?.billingTerm ?? '1_year';
     customDays = existingEstimate?.customDays ? String(existingEstimate.customDays) : '90';
@@ -122,8 +117,18 @@
     event.preventDefault();
     validationError = '';
     if (submitting) return;
-    if (!clientId) {
-      validationError = 'Select a client.';
+    const cleanName = clientName.trim();
+    const cleanPhone = clientPhone.trim();
+    if (!cleanName) {
+      validationError = 'Client name is required.';
+      return;
+    }
+    if (cleanName.length > 160) {
+      validationError = 'Client name must be 160 characters or fewer.';
+      return;
+    }
+    if (cleanPhone.length > 40) {
+      validationError = 'Mobile number must be 40 characters or fewer.';
       return;
     }
     if (!title.trim()) {
@@ -160,7 +165,8 @@
     }
 
     await onSave({
-      clientId,
+      clientName: cleanName,
+      clientPhone: cleanPhone,
       title: title.trim(),
       billingTerm,
       customDays: resolvedDays,
@@ -172,12 +178,12 @@
 </script>
 
 <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" role="presentation">
-  <div role="dialog" aria-modal="true" aria-labelledby="estimate-form-title" class="pv-panel flex max-h-[92vh] w-full max-w-xl flex-col shadow-2xl">
+  <div role="dialog" aria-modal="true" aria-labelledby="estimate-form-title" class="pv-panel flex max-h-full w-full max-w-xl flex-col shadow-2xl">
     <div class="border-b pv-divider px-5 py-4">
-      <h2 id="estimate-form-title" class="text-[15px] font-semibold">
+      <h2 id="estimate-form-title" class="text-base font-semibold">
         {existingEstimate ? `Edit ${existingEstimate.estimateNumber}` : 'New package estimate'}
       </h2>
-      <p class="mt-0.5 text-xs pv-muted">Bundle services into one package price for the chosen term. Track payments separately.</p>
+      <p class="mt-0.5 text-xs pv-muted">Enter a name and optional mobile number for WhatsApp sharing. Estimates never add to your Clients list.</p>
     </div>
 
     <form class="flex-1 space-y-4 overflow-y-auto px-5 py-4" onsubmit={handleSubmit} novalidate>
@@ -189,16 +195,33 @@
 
       <div class="grid gap-3 sm:grid-cols-2">
         <div>
-          <label for="est-client" class="block text-xs font-medium mb-1">Client *</label>
-          <SearchableSelect
-            id="est-client"
-            value={clientId}
-            options={clientOptions}
-            placeholder="Search client..."
-            searchPlaceholder="Type client name or phone..."
-            disabled={submitting || Boolean(initialClientId)}
-            onSelect={(val) => (clientId = val)}
+          <label for="est-client-name" class="block text-xs font-medium">Client name *</label>
+          <input
+            id="est-client-name"
+            type="text"
+            class="input input-sm mt-1 w-full border pv-divider bg-base-200"
+            placeholder="e.g. Rohan Mehta"
+            bind:value={clientName}
+            disabled={submitting}
           />
+        </div>
+        <div>
+          <label for="est-client-phone" class="block text-xs font-medium">Mobile number (optional)</label>
+          <input
+            id="est-client-phone"
+            type="tel"
+            class="input input-sm mt-1 w-full border pv-divider bg-base-200"
+            placeholder="+91 9876543210"
+            bind:value={clientPhone}
+            disabled={submitting}
+          />
+        </div>
+      </div>
+
+      <div class="grid gap-3 sm:grid-cols-2">
+        <div>
+          <label for="est-title" class="block text-xs font-medium">Package title *</label>
+          <input id="est-title" type="text" class="input input-sm mt-1 w-full border pv-divider bg-base-200" placeholder="e.g. Annual Compliance Package" bind:value={title} disabled={submitting} />
         </div>
         <div>
           <label for="est-due" class="block text-xs font-medium">Valid until</label>
@@ -206,16 +229,10 @@
         </div>
       </div>
 
-      <div>
-        <label for="est-title" class="block text-xs font-medium">Package title *</label>
-        <input id="est-title" type="text" class="input input-sm mt-1 w-full border pv-divider bg-base-200" placeholder="e.g. Annual Compliance Package" bind:value={title} disabled={submitting} />
-      </div>
-
-      <!-- Estimate-level smart package billing term -->
       <div class="space-y-2">
         <span class="block text-xs font-medium">Package term *</span>
         <div role="group" aria-label="Package billing term" class="flex flex-wrap gap-1.5">
-          {#each termOptions as term}
+          {#each termOptions as term (term)}
             <button
               type="button"
               aria-pressed={billingTerm === term}
@@ -231,13 +248,12 @@
         </div>
         {#if billingTerm === 'custom_days'}
           <div class="max-w-36 pt-1">
-            <label for="est-custom-days" class="block text-[11px] pv-muted mb-1">Number of days *</label>
+            <label for="est-custom-days" class="block text-xs pv-muted mb-1">Number of days *</label>
             <input id="est-custom-days" type="number" min="1" max="3650" class="input input-sm w-full border pv-divider bg-base-200 tabular-nums" bind:value={customDays} disabled={submitting} />
           </div>
         {/if}
       </div>
 
-      <!-- Smooth package line items -->
       <div class="space-y-2">
         <div class="flex items-center justify-between">
           <span class="text-xs font-semibold uppercase tracking-wide pv-muted">Included services ({items.length})</span>
