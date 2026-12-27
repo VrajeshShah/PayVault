@@ -94,17 +94,44 @@
     }
   });
 
-  function isMonthTagged(month: string): boolean {
-    return manualTags.includes(`${month} ${selectedYear}`);
+  function buildConsecutiveTags(startYear: number, startMonthIdx: number, count: number): string[] {
+    const tags: string[] = [];
+    for (let i = 0; i < count; i++) {
+      const total = startMonthIdx + i;
+      const year = startYear + Math.floor(total / 12);
+      const month = MONTHS[total % 12] ?? MONTHS[0];
+      tags.push(`${month} ${year}`);
+    }
+    return tags;
   }
 
-  function toggleMonthTag(month: string) {
-    const tag = `${month} ${selectedYear}`;
-    if (manualTags.includes(tag)) {
-      manualTags = manualTags.filter((item) => item !== tag);
-    } else {
-      manualTags = [...manualTags, tag];
+  function applyPeriodKind(next: PaymentPeriodKind) {
+    periodKind = next;
+    validationError = '';
+    if (next === 'quarter') {
+      manualTags = buildConsecutiveTags(selectedYear, selectedMonth, 3);
+    } else if (next === '6_months') {
+      manualTags = buildConsecutiveTags(selectedYear, selectedMonth, 6);
     }
+  }
+
+  function selectStartMonth(monthIdx: number) {
+    selectedMonth = monthIdx;
+    const count = periodKind === 'quarter' ? 3 : 6;
+    manualTags = buildConsecutiveTags(selectedYear, monthIdx, count);
+    validationError = '';
+  }
+
+  function handleYearChange(event: Event) {
+    selectedYear = Number((event.currentTarget as HTMLSelectElement).value);
+    if (isManualMulti) {
+      const count = periodKind === 'quarter' ? 3 : 6;
+      manualTags = buildConsecutiveTags(selectedYear, selectedMonth, count);
+    }
+  }
+
+  function isMonthTagged(month: string): boolean {
+    return manualTags.includes(`${month} ${selectedYear}`);
   }
 
   function addCustomTag() {
@@ -219,10 +246,7 @@
               class="rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors {periodKind === opt.value
                 ? 'border-primary bg-primary text-primary-content'
                 : 'pv-divider bg-base-200 pv-muted hover:text-base-content'}"
-              onclick={() => {
-                periodKind = opt.value;
-                validationError = '';
-              }}
+              onclick={() => applyPeriodKind(opt.value)}
               disabled={submitting}
             >
               {opt.label}
@@ -236,7 +260,8 @@
             <select
               id="acp-year"
               class="select select-sm mt-1 w-full border pv-divider bg-base-200 tabular-nums"
-              bind:value={selectedYear}
+              value={selectedYear}
+              onchange={handleYearChange}
               disabled={submitting}
             >
               {#each years as y (y)}
@@ -265,18 +290,18 @@
         {#if isManualMulti}
           <div class="space-y-2 rounded-md border pv-divider bg-base-200/50 p-3">
             <div class="flex items-center justify-between gap-2 text-xs">
-              <span class="font-medium">Select month tags *</span>
-              <span class="pv-muted tabular-nums">{manualTags.length}/{suggestedMonthCount} selected</span>
+              <span class="font-medium">Pick start month (auto-selects {suggestedMonthCount})</span>
+              <span class="pv-muted tabular-nums">{manualTags.length} selected</span>
             </div>
             <div class="grid grid-cols-4 gap-1.5 sm:grid-cols-6">
-              {#each MONTHS as month (month)}
+              {#each MONTHS as month, idx (month)}
                 <button
                   type="button"
                   aria-pressed={isMonthTagged(month)}
                   class="rounded border px-2 py-1 text-xs font-medium transition-colors {isMonthTagged(month)
                     ? 'border-primary bg-primary text-primary-content'
                     : 'pv-divider bg-base-100 pv-muted hover:text-base-content'}"
-                  onclick={() => toggleMonthTag(month)}
+                  onclick={() => selectStartMonth(idx)}
                   disabled={submitting}
                 >
                   {month}

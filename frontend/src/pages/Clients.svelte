@@ -414,7 +414,7 @@
           {#if (client.pendingObligationsCount ?? 0) > 0}
             <button
               type="button"
-              class="btn btn-xs h-7 min-h-0 justify-center rounded-md border border-success/35 bg-success/10 px-2.5 text-xs font-medium text-success hover:bg-success/20 {fixedDesktop ? 'w-16 px-0' : ''}"
+              class="btn btn-xs h-7 min-h-0 justify-center whitespace-nowrap rounded-md border border-success/35 bg-success/10 px-2.5 text-xs font-medium text-success hover:bg-success/20 {fixedDesktop ? 'w-20 px-0' : ''}"
               disabled={actionBusyClientId === client.id}
               onclick={() => openRemindAction(client)}
             >
@@ -422,20 +422,20 @@
             </button>
             <button
               type="button"
-              class="btn btn-xs h-7 min-h-0 justify-center rounded-md border border-primary/40 bg-primary/10 px-2.5 text-xs font-medium text-primary hover:bg-primary/20 {fixedDesktop ? 'w-20 px-0' : ''}"
+              class="btn btn-xs h-7 min-h-0 justify-center whitespace-nowrap rounded-md border border-primary/40 bg-primary/10 px-2.5 text-xs font-medium text-primary hover:bg-primary/20 {fixedDesktop ? 'w-24 px-0' : ''}"
               disabled={actionBusyClientId === client.id}
               onclick={() => openMarkPaidAction(client)}
             >
               Mark paid
             </button>
           {:else if fixedDesktop}
-            <span class="inline-block w-16" aria-hidden="true"></span>
             <span class="inline-block w-20" aria-hidden="true"></span>
+            <span class="inline-block w-24" aria-hidden="true"></span>
           {/if}
           {#if client.status === 'active'}
             <button
               type="button"
-              class="btn btn-xs h-7 min-h-0 justify-center rounded-md border pv-divider bg-base-200 px-2.5 text-xs font-medium text-base-content hover:bg-base-300 {fixedDesktop ? 'w-24 px-0' : ''}"
+              class="btn btn-xs h-7 min-h-0 justify-center whitespace-nowrap rounded-md border pv-divider bg-base-200 px-2.5 text-xs font-medium text-base-content hover:bg-base-300 {fixedDesktop ? 'w-28 px-0' : ''}"
               disabled={actionBusyClientId === client.id}
               onclick={() => {
                 modalError = '';
@@ -445,12 +445,12 @@
               Add payment
             </button>
           {:else if fixedDesktop}
-            <span class="inline-block w-24" aria-hidden="true"></span>
+            <span class="inline-block w-28" aria-hidden="true"></span>
           {/if}
           {#if client.isBlocked}
             <button
               type="button"
-              class="btn btn-xs btn-error h-7 min-h-0 justify-center rounded-md border border-error px-2.5 text-xs font-medium {fixedDesktop ? 'w-20 px-0' : ''}"
+              class="btn btn-xs btn-error h-7 min-h-0 justify-center whitespace-nowrap rounded-md border border-error px-2.5 text-xs font-medium {fixedDesktop ? 'w-20 px-0' : ''}"
               disabled={actionBusyClientId === client.id}
               onclick={() => openUnblockAction(client)}
             >
@@ -459,7 +459,7 @@
           {:else if client.status === 'active' && (client.pendingObligationsCount ?? 0) > 0}
             <button
               type="button"
-              class="btn btn-xs h-7 min-h-0 justify-center rounded-md border border-error/40 bg-error/10 px-2.5 text-xs font-medium text-error hover:bg-error/20 {fixedDesktop ? 'w-20 px-0' : ''}"
+              class="btn btn-xs h-7 min-h-0 justify-center whitespace-nowrap rounded-md border border-error/40 bg-error/10 px-2.5 text-xs font-medium text-error hover:bg-error/20 {fixedDesktop ? 'w-20 px-0' : ''}"
               disabled={actionBusyClientId === client.id}
               onclick={() => {
                 modalError = '';

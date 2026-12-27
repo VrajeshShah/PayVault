@@ -256,22 +256,22 @@ describe('Clients page (v0.4.0)', () => {
     expect(within(dialog).queryByLabelText(/Half/)).toBeNull();
     expect(within(dialog).queryByLabelText(/Month/)).toBeNull();
 
-    // Switch to 6 Months -> shows manual month tag picker (0/6 selected)
+    // Switch to 6 Months -> auto-selects 6 consecutive months
     await fireEvent.click(within(dialog).getByRole('button', { name: '6 Months' }));
-    expect(within(dialog).getByText('0/6 selected')).toBeTruthy();
+    expect(within(dialog).getByText('6 selected')).toBeTruthy();
 
     // Switch to 1 Month -> single month dropdown
     await fireEvent.click(within(dialog).getByRole('button', { name: '1 Month' }));
     expect(within(dialog).getByLabelText(/Month/)).toBeTruthy();
 
-    // Switch to Quarter -> manual month tag picker (0/3 selected)
+    // Switch to Quarter -> clicking Nov 2026 auto-selects Nov 2026, Dec 2026, Jan 2027 (circular wrap!)
     await fireEvent.click(within(dialog).getByRole('button', { name: 'Quarter' }));
-    await fireEvent.change(within(dialog).getByLabelText(/Year/), { target: { value: '2027' } });
-    expect(within(dialog).getByText('0/3 selected')).toBeTruthy();
-    await fireEvent.click(within(dialog).getByRole('button', { name: 'Feb' }));
-    await fireEvent.click(within(dialog).getByRole('button', { name: 'Mar' }));
-    await fireEvent.click(within(dialog).getByRole('button', { name: 'Apr' }));
-    expect(within(dialog).getByText('3/3 selected')).toBeTruthy();
+    await fireEvent.change(within(dialog).getByLabelText(/Year/), { target: { value: '2026' } });
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Nov' }));
+    expect(within(dialog).getByText('3 selected')).toBeTruthy();
+    expect(within(dialog).getByText('Nov 2026')).toBeTruthy();
+    expect(within(dialog).getByText('Dec 2026')).toBeTruthy();
+    expect(within(dialog).getByText('Jan 2027')).toBeTruthy();
 
     await fireEvent.input(within(dialog).getByLabelText(/Amount \(INR\)/), { target: { value: '15000' } });
 
@@ -286,9 +286,9 @@ describe('Clients page (v0.4.0)', () => {
       expect(mockCreateObligation).toHaveBeenCalledWith(
         expect.objectContaining({
           clientId: 'c-1',
-          title: 'Quarterly Package — Feb 2027, Mar 2027, Apr 2027',
+          title: 'Quarterly Package — Nov 2026, Dec 2026, Jan 2027',
           amountPaise: 1500000,
-          periodTags: ['Feb 2027', 'Mar 2027', 'Apr 2027']
+          periodTags: ['Nov 2026', 'Dec 2026', 'Jan 2027']
         })
       );
       expect(mockRecordPayment).toHaveBeenCalledWith(
@@ -345,8 +345,7 @@ describe('Clients page (v0.4.0)', () => {
     expect(heading.className).toContain('text-error');
     expect(heading.parentElement?.className).toContain('bg-error/10');
     expect(heading.parentElement?.className).toContain('border-error/40');
-    expect(within(dialog).getByText(/suspended by PayVault System due to pending payment/)).toBeTruthy();
-    expect(within(dialog).getByText(/UPI, Cash, Bank transfer, or Other only\./)).toBeTruthy();
+    expect(within(dialog).getByText('Access suspended — pending payment. Clear total due via UPI, Cash, Bank transfer, or Other.')).toBeTruthy();
     expect(within(dialog).queryByText(/transaction reference required/)).toBeNull();
     expect(within(dialog).getByText(/Total Due/)).toBeTruthy();
     expect(within(dialog).getAllByText(/500\.00/).length).toBeGreaterThanOrEqual(2);
@@ -514,7 +513,6 @@ describe('Clients page (v0.4.0)', () => {
     await fireEvent.click(within(dialog1).getByRole('button', { name: '6 Months' }));
     await fireEvent.change(within(dialog1).getByLabelText(/Year/), { target: { value: '2027' } });
     await fireEvent.click(within(dialog1).getByRole('button', { name: 'Jul' }));
-    await fireEvent.click(within(dialog1).getByRole('button', { name: 'Aug' }));
     await fireEvent.input(within(dialog1).getByLabelText(/Amount \(INR\)/), { target: { value: '9000' } });
     await fireEvent.click(within(dialog1).getByRole('button', { name: 'Add payment' }));
 
@@ -522,9 +520,9 @@ describe('Clients page (v0.4.0)', () => {
       expect(mockCreateObligation).toHaveBeenCalledWith(
         expect.objectContaining({
           clientId: 'c-1',
-          title: '6-Month Package — Jul 2027, Aug 2027',
+          title: '6-Month Package — Jul 2027, Aug 2027, Sep 2027, Oct 2027, Nov 2027, Dec 2027',
           amountPaise: 900000,
-          periodTags: ['Jul 2027', 'Aug 2027']
+          periodTags: ['Jul 2027', 'Aug 2027', 'Sep 2027', 'Oct 2027', 'Nov 2027', 'Dec 2027']
         })
       );
     });

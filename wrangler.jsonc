@@ -21,7 +21,7 @@
 	],
 	"vars": {
 		"APP_ENV": "development",
-		"APP_VERSION": "0.4.2",
+		"APP_VERSION": "0.4.3",
 		"DATABASE_LABEL": "cloudflare-d1:payvault-db"
 	}
 }
