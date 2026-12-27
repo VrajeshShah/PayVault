@@ -30,7 +30,7 @@ import App from './App.svelte';
 
 const defaultInfo: AppInfo = {
   name: 'PayVault',
-  version: '0.4.1',
+  version: '0.4.2',
   schemaVersion: 7,
   databasePath: 'cloudflare-d1:payvault-db',
   theme: 'dark'
@@ -116,7 +116,8 @@ describe('App shell (v0.2.0)', () => {
     await fireEvent.click(nav.getByRole('button', { name: 'Estimates' }));
     expect(screen.getByRole('heading', { name: 'Estimates' })).toBeTruthy();
     await waitFor(() => {
-      expect(screen.getByText('No estimates yet')).toBeTruthy();
+      expect(screen.getByText('No services yet')).toBeTruthy();
+      expect((screen.getByRole('button', { name: 'New estimate' }) as HTMLButtonElement).disabled).toBe(true);
     });
 
     await fireEvent.click(nav.getByRole('button', { name: 'Payments' }));
@@ -142,7 +143,7 @@ describe('App shell (v0.2.0)', () => {
     await fireEvent.click(nav.getByRole('button', { name: 'Settings' }));
 
     await waitFor(() => {
-      expect(screen.getByText('PayVault · v0.4.1')).toBeTruthy();
+      expect(screen.getByText('PayVault · v0.4.2')).toBeTruthy();
     });
     expect(screen.queryByRole('heading', { name: 'About' })).toBeNull();
     expect(screen.queryByText(/Local-first SQLite/i)).toBeNull();
@@ -189,7 +190,7 @@ describe('App shell (v0.2.0)', () => {
 
     resolveInfo({ ...defaultInfo, theme: 'dark' });
     await waitFor(() => {
-      expect(screen.getByText('PayVault · v0.4.1')).toBeTruthy();
+      expect(screen.getByText('PayVault · v0.4.2')).toBeTruthy();
     });
     expect(document.documentElement.dataset.theme).toBe('light');
   });

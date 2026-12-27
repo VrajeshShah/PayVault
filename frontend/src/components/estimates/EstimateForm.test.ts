@@ -66,4 +66,19 @@ describe('EstimateForm (v0.4.0)', () => {
       })
     );
   });
+
+  it('hides custom service input and disables saving when no services exist', () => {
+    render(EstimateForm, {
+      catalogServices: [],
+      submitting: false,
+      serverError: '',
+      onSave: vi.fn(),
+      onCancel: vi.fn()
+    });
+
+    expect(screen.queryByPlaceholderText('Custom service name')).toBeNull();
+    expect(screen.getByText('No services available. Add services in Settings to build an estimate.')).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Create estimate' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: '+ Add service' }) as HTMLButtonElement).disabled).toBe(true);
+  });
 });

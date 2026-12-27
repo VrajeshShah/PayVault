@@ -6,7 +6,6 @@
   interface DraftItem {
     key: number;
     catalogServiceId: string;
-    customName: string;
     amount: string;
   }
 
@@ -43,7 +42,6 @@
     return {
       key: nextKey++,
       catalogServiceId: svc?.id ?? '',
-      customName: '',
       amount: ''
     };
   }
@@ -53,11 +51,10 @@
       return existingEstimate.items.map((item) => ({
         key: nextKey++,
         catalogServiceId: item.catalogServiceId ?? '',
-        customName: item.catalogServiceId ? '' : item.serviceName,
         amount: paiseToInputString(item.amountPaise)
       }));
     }
-    return [makeInitialItem(catalogServices[0])];
+    return catalogServices.length > 0 ? [makeInitialItem(catalogServices[0])] : [];
   }
 
   let clientName = $state('');
@@ -89,18 +86,11 @@
   );
 
   function resolveItemName(item: DraftItem): string {
-    if (!item.catalogServiceId) {
-      return item.customName.trim();
-    }
-    return catalogServices.find((s) => s.id === item.catalogServiceId)?.name ?? item.customName.trim();
+    return catalogServices.find((s) => s.id === item.catalogServiceId)?.name ?? '';
   }
 
   function handleSelectCatalog(item: DraftItem, catalogId: string) {
     item.catalogServiceId = catalogId;
-    if (!catalogId) return;
-    const match = catalogServices.find((s) => s.id === catalogId);
-    if (!match) return;
-    item.customName = '';
   }
 
   function addItem() {
@@ -145,11 +135,16 @@
       resolvedDays = parsed;
     }
 
+    if (catalogServices.length === 0) {
+      validationError = 'Add active services in Settings before creating an estimate.';
+      return;
+    }
+
     const mappedItems: EstimateInput['items'] = [];
     for (const item of items) {
       const name = resolveItemName(item);
       if (!name) {
-        validationError = 'Select a service or enter a custom service name.';
+        validationError = 'Select a service for each line item.';
         return;
       }
       const paise = parseRupeesToPaise(item.amount);
@@ -158,7 +153,7 @@
         return;
       }
       mappedItems.push({
-        catalogServiceId: item.catalogServiceId || null,
+        catalogServiceId: item.catalogServiceId,
         serviceName: name,
         amountPaise: paise
       });
@@ -257,66 +252,65 @@
       <div class="space-y-2">
         <div class="flex items-center justify-between">
           <span class="text-xs font-semibold uppercase tracking-wide pv-muted">Included services ({items.length})</span>
-          <button type="button" class="btn btn-xs btn-ghost text-primary" onclick={addItem} disabled={submitting || items.length >= 25}>
+          <button
+            type="button"
+            class="btn btn-xs btn-ghost text-primary"
+            onclick={addItem}
+            disabled={submitting || catalogServices.length === 0 || items.length >= 25}
+          >
             + Add service
           </button>
         </div>
 
-        <div class="space-y-2">
-          {#each items as item, idx (item.key)}
-            <div class="rounded-md border pv-divider bg-base-200/50 p-2.5 space-y-2">
-              <div class="grid gap-2 sm:grid-cols-12 items-center">
-                <div class="sm:col-span-7">
-                  <SearchableSelect
-                    id="est-cat-{item.key}"
-                    value={item.catalogServiceId}
-                    options={serviceOptions}
-                    allowCustom={true}
-                    customLabel="Custom service"
-                    placeholder="Search service..."
-                    searchPlaceholder="Type service name..."
-                    disabled={submitting}
-                    onSelect={(val) => handleSelectCatalog(item, val)}
-                  />
-                </div>
-                <div class="sm:col-span-4">
-                  <input
-                    id="est-amt-{item.key}"
-                    type="text"
-                    inputmode="decimal"
-                    aria-label="Service {idx + 1} cost in INR"
-                    class="input input-sm w-full border pv-divider bg-base-100 tabular-nums"
-                    placeholder="INR amount"
-                    bind:value={item.amount}
-                    disabled={submitting}
-                  />
-                </div>
-                <div class="sm:col-span-1 flex justify-end">
-                  <button
-                    type="button"
-                    class="btn btn-xs btn-ghost btn-square text-error"
-                    onclick={() => removeItem(item.key)}
-                    disabled={submitting || items.length <= 1}
-                    title="Remove service"
-                  >
-                    ×
-                  </button>
+        {#if catalogServices.length === 0}
+          <div class="rounded-md border pv-divider bg-base-200/50 p-4 text-center text-xs pv-muted">
+            No services available. Add services in Settings to build an estimate.
+          </div>
+        {:else}
+          <div class="space-y-2">
+            {#each items as item, idx (item.key)}
+              <div class="rounded-md border pv-divider bg-base-200/50 p-2.5">
+                <div class="grid gap-2 sm:grid-cols-12 items-center">
+                  <div class="sm:col-span-7">
+                    <SearchableSelect
+                      id="est-cat-{item.key}"
+                      value={item.catalogServiceId}
+                      options={serviceOptions}
+                      allowCustom={false}
+                      placeholder="Select service..."
+                      searchPlaceholder="Type service name..."
+                      disabled={submitting}
+                      onSelect={(val) => handleSelectCatalog(item, val)}
+                    />
+                  </div>
+                  <div class="sm:col-span-4">
+                    <input
+                      id="est-amt-{item.key}"
+                      type="text"
+                      inputmode="decimal"
+                      aria-label="Service {idx + 1} cost in INR"
+                      class="input input-sm w-full border pv-divider bg-base-100 tabular-nums"
+                      placeholder="INR amount"
+                      bind:value={item.amount}
+                      disabled={submitting}
+                    />
+                  </div>
+                  <div class="sm:col-span-1 flex justify-end">
+                    <button
+                      type="button"
+                      class="btn btn-xs btn-ghost btn-square text-error"
+                      onclick={() => removeItem(item.key)}
+                      disabled={submitting || items.length <= 1}
+                      title="Remove service"
+                    >
+                      ×
+                    </button>
+                  </div>
                 </div>
               </div>
-              {#if !item.catalogServiceId}
-                <input
-                  id="est-cname-{item.key}"
-                  type="text"
-                  aria-label="Custom service name"
-                  class="input input-xs w-full border pv-divider bg-base-100"
-                  placeholder="Custom service name"
-                  bind:value={item.customName}
-                  disabled={submitting}
-                />
-              {/if}
-            </div>
-          {/each}
-        </div>
+            {/each}
+          </div>
+        {/if}
       </div>
 
       <div>
@@ -331,7 +325,7 @@
         </div>
         <div class="flex gap-2">
           <button type="button" class="btn btn-sm btn-ghost" onclick={onCancel} disabled={submitting}>Cancel</button>
-          <button type="submit" class="btn btn-sm btn-primary" disabled={submitting}>
+          <button type="submit" class="btn btn-sm btn-primary" disabled={submitting || catalogServices.length === 0}>
             {submitting ? 'Saving...' : existingEstimate ? 'Save changes' : 'Create estimate'}
           </button>
         </div>

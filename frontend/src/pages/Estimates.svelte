@@ -156,10 +156,16 @@
       <h1 class="text-xl font-semibold tracking-tight">Estimates</h1>
       <p class="mt-0.5 text-xs pv-muted">Bundle services into clean package quotes, download PDFs, and share via WhatsApp. Record payments separately under Payments.</p>
     </div>
-    <button type="button" class="btn btn-sm btn-primary" onclick={openNewEstimate}>
+    <button type="button" class="btn btn-sm btn-primary" onclick={openNewEstimate} disabled={catalogServices.length === 0}>
       New estimate
     </button>
   </header>
+
+  {#if !loading && catalogServices.length === 0}
+    <div role="status" class="rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning">
+      No services available. Add services in Settings to create estimates.
+    </div>
+  {/if}
 
   <div class="flex flex-wrap gap-1.5" role="tablist" aria-label="Estimate status filter">
     {#each statusTabs as tab}
@@ -188,8 +194,12 @@
     <div class="pv-panel p-8 text-center text-xs pv-muted">Loading estimates...</div>
   {:else if estimates.length === 0}
     <div class="pv-panel p-10 text-center">
-      <p class="text-sm font-medium">No estimates yet</p>
-      <p class="mt-1 text-xs pv-muted">Create a package estimate using services registered in Settings.</p>
+      <p class="text-sm font-medium">{catalogServices.length === 0 ? 'No services yet' : 'No estimates yet'}</p>
+      <p class="mt-1 text-xs pv-muted">
+        {catalogServices.length === 0
+          ? 'Add active services in Settings before creating estimates.'
+          : 'Create a package estimate using services registered in Settings.'}
+      </p>
     </div>
   {:else}
     <div class="pv-panel divide-y pv-divider overflow-hidden">

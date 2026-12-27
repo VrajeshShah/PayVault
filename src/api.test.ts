@@ -107,7 +107,7 @@ function makeEnv(db: MockD1): Bindings {
   return {
     DB: db,
     APP_ENV: 'test',
-    APP_VERSION: '0.4.1',
+    APP_VERSION: '0.4.2',
     DATABASE_LABEL: 'cloudflare-d1:payvault-db',
     ASSETS: {
       fetch: async () => new Response('<html><body>SPA</body></html>', { status: 200, headers: { 'Content-Type': 'text/html' } })
@@ -197,7 +197,7 @@ describe('PayVault Worker API (M1 + M2 parity)', () => {
     const info = (await infoRes.json()) as AppInfo;
     expect(info).toEqual({
       name: 'PayVault',
-      version: '0.4.1',
+      version: '0.4.2',
       schemaVersion: 7,
       databasePath: 'cloudflare-d1:payvault-db',
       theme: 'dark'

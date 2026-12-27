@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: PayVault API
-  version: 0.4.1
+  version: 0.4.2
   description: HTTP API for PayVault running on Cloudflare Workers, Hono, and D1.
 servers:
   - url: http://app:8787
