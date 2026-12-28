@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import type { AppInfo } from './lib/api';
+import type { AppInfo, AuthSessionResponse } from './lib/api';
 
 const mockGetAppInfo = vi.fn<() => Promise<AppInfo>>();
+const mockGetAuthSession = vi.fn<() => Promise<AuthSessionResponse>>();
+const mockLogout = vi.fn<() => Promise<void>>();
 const mockSetTheme = vi.fn<(theme: 'dark' | 'light') => Promise<void>>();
 const mockGetBusinessProfile = vi.fn();
 const mockSaveBusinessProfile = vi.fn();
@@ -12,9 +14,15 @@ const mockListEstimates = vi.fn();
 const mockGetOverviewSummary = vi.fn();
 const mockListObligations = vi.fn();
 const mockListTransactions = vi.fn();
+let capturedUnauthorizedHandler: (() => void) | null = null;
 
 vi.mock('./lib/api', () => ({
   getAppInfo: () => mockGetAppInfo(),
+  getAuthSession: () => mockGetAuthSession(),
+  logout: () => mockLogout(),
+  setUnauthorizedHandler: (fn: (() => void) | null) => {
+    capturedUnauthorizedHandler = fn;
+  },
   setTheme: (theme: 'dark' | 'light') => mockSetTheme(theme),
   getBusinessProfile: () => mockGetBusinessProfile(),
   saveBusinessProfile: (p: unknown) => mockSaveBusinessProfile(p),
@@ -30,16 +38,30 @@ import App from './App.svelte';
 
 const defaultInfo: AppInfo = {
   name: 'PayVault',
-  version: '0.4.3',
-  schemaVersion: 7,
+  version: '0.5.0',
+  schemaVersion: 8,
   databasePath: 'cloudflare-d1:payvault-db',
   theme: 'dark'
 };
 
-describe('App shell (v0.2.0)', () => {
+const authedSession: AuthSessionResponse = {
+  authenticated: true,
+  configured: true,
+  user: {
+    email: 'owner@example.com',
+    name: 'Owner',
+    picture: ''
+  }
+};
+
+describe('App shell (v0.5.0)', () => {
   beforeEach(() => {
+    window.history.replaceState({}, '', '/');
     document.documentElement.removeAttribute('data-theme');
+    capturedUnauthorizedHandler = null;
     mockGetAppInfo.mockReset();
+    mockGetAuthSession.mockReset();
+    mockLogout.mockReset();
     mockSetTheme.mockReset();
     mockGetBusinessProfile.mockReset();
     mockSaveBusinessProfile.mockReset();
@@ -51,6 +73,8 @@ describe('App shell (v0.2.0)', () => {
     mockListTransactions.mockReset();
 
     mockGetAppInfo.mockResolvedValue({ ...defaultInfo });
+    mockGetAuthSession.mockResolvedValue({ ...authedSession });
+    mockLogout.mockResolvedValue(undefined);
     mockSetTheme.mockResolvedValue(undefined);
     mockGetBusinessProfile.mockResolvedValue({
       businessName: '',
@@ -96,8 +120,8 @@ describe('App shell (v0.2.0)', () => {
     render(App);
 
     expect(document.documentElement.dataset.theme).toBe('dark');
-    expect(screen.getByRole('heading', { name: 'Overview' })).toBeTruthy();
     await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Overview' })).toBeTruthy();
       expect(screen.getByText('Nothing needs attention yet.')).toBeTruthy();
       expect(screen.getByText('No recorded payments yet.')).toBeTruthy();
     });
@@ -105,6 +129,9 @@ describe('App shell (v0.2.0)', () => {
 
   it('navigates across Overview, Clients, Estimates, Payments, and Settings', async () => {
     render(App);
+    await waitFor(() => {
+      expect(screen.getByRole('navigation', { name: 'Primary' })).toBeTruthy();
+    });
     const nav = within(screen.getByRole('navigation', { name: 'Primary' }));
 
     await fireEvent.click(nav.getByRole('button', { name: 'Clients' }));
@@ -143,7 +170,7 @@ describe('App shell (v0.2.0)', () => {
     await fireEvent.click(nav.getByRole('button', { name: 'Settings' }));
 
     await waitFor(() => {
-      expect(screen.getByText('PayVault · v0.4.3')).toBeTruthy();
+      expect(screen.getByText('PayVault · v0.5.0')).toBeTruthy();
     });
     expect(screen.queryByRole('heading', { name: 'About' })).toBeNull();
     expect(screen.queryByText(/Local-first SQLite/i)).toBeNull();
@@ -183,6 +210,9 @@ describe('App shell (v0.2.0)', () => {
     );
 
     render(App);
+    await waitFor(() => {
+      expect(screen.getByRole('navigation', { name: 'Primary' })).toBeTruthy();
+    });
     const nav = within(screen.getByRole('navigation', { name: 'Primary' }));
     await fireEvent.click(nav.getByRole('button', { name: 'Settings' }));
     await fireEvent.click(screen.getByRole('button', { name: 'Light', pressed: false }));
@@ -190,18 +220,62 @@ describe('App shell (v0.2.0)', () => {
 
     resolveInfo({ ...defaultInfo, theme: 'dark' });
     await waitFor(() => {
-      expect(screen.getByText('PayVault · v0.4.3')).toBeTruthy();
+      expect(screen.getByText('PayVault · v0.5.0')).toBeTruthy();
     });
     expect(document.documentElement.dataset.theme).toBe('light');
   });
 
   it('toggles theme from the mobile top-bar button', async () => {
     render(App);
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Toggle theme' })).toBeTruthy();
+    });
     const mobileToggle = screen.getByRole('button', { name: 'Toggle theme' });
     await fireEvent.click(mobileToggle);
     expect(document.documentElement.dataset.theme).toBe('light');
     await waitFor(() => {
       expect(mockSetTheme).toHaveBeenCalledWith('light');
+    });
+  });
+
+  it('renders Google sign-in gate with auth_error banner and cleans URL query parameter', async () => {
+    window.history.replaceState({}, '', '/?auth_error=access_denied');
+    mockGetAuthSession.mockResolvedValue({ authenticated: false, configured: true, user: null });
+
+    render(App);
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Sign in to PayVault' })).toBeTruthy();
+    });
+    expect(screen.getByRole('alert').textContent).toContain('not on the allowlist');
+    const loginLink = screen.getByRole('link', { name: /Continue with Google/i }) as HTMLAnchorElement;
+    expect(loginLink.getAttribute('href')).toBe('/api/auth/google');
+    expect(window.location.search).toBe('');
+    expect(screen.queryByRole('navigation', { name: 'Primary' })).toBeNull();
+  });
+
+  it('signs out from the sidebar and transitions back to sign-in on 401', async () => {
+    render(App);
+    await waitFor(() => {
+      expect(screen.getByText('owner@example.com')).toBeTruthy();
+    });
+
+    const sidebar = within(screen.getByRole('complementary'));
+    await fireEvent.click(sidebar.getByRole('button', { name: 'Sign out' }));
+    await waitFor(() => {
+      expect(mockLogout).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole('heading', { name: 'Sign in to PayVault' })).toBeTruthy();
+    });
+
+    cleanup();
+    render(App);
+    await waitFor(() => {
+      expect(screen.getByText('owner@example.com')).toBeTruthy();
+    });
+    expect(capturedUnauthorizedHandler).not.toBeNull();
+    capturedUnauthorizedHandler?.();
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Sign in to PayVault' })).toBeTruthy();
+      expect(screen.getByRole('alert').textContent).toContain('Session expired');
     });
   });
 });

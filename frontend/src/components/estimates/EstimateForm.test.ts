@@ -9,7 +9,6 @@ const catalog: CatalogService[] = [
     name: 'GST Filing',
     description: 'Monthly filing',
     defaultAmountPaise: 150000,
-    billingType: 'recurring',
     status: 'active',
     createdAt: '2026-01-01T00:00:00Z',
     updatedAt: '2026-01-01T00:00:00Z'

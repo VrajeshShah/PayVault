@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
@@ -16,8 +17,34 @@ import type {
   TransactionPage
 } from '../shared/types';
 import type { Bindings } from './env';
-import { app } from './index';
+import { app as rawApp } from './index';
 import { addDaysISO, diffDaysISO, todayISODate } from './lib/dates';
+
+const TEST_SESSION_SECRET = 'payments-session-secret-must-be-at-least-32-bytes';
+const TEST_AUTH_ENV = {
+  GOOGLE_CLIENT_ID: 'payments-client.apps.googleusercontent.com',
+  GOOGLE_CLIENT_SECRET: 'payments-secret',
+  SESSION_SECRET: TEST_SESSION_SECRET,
+  ALLOWED_EMAILS: 'owner@example.com'
+};
+function makeTestSessionCookie(email = 'owner@example.com'): string {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+  const payload = Buffer.from(
+    JSON.stringify({ sub: email, email, name: 'Owner', picture: '', iat: nowSec, exp: nowSec + 604800 })
+  ).toString('base64url');
+  const sig = createHmac('sha256', TEST_SESSION_SECRET).update(`${header}.${payload}`).digest('base64url');
+  return `pv_session=${header}.${payload}.${sig}`;
+}
+const paymentCookies = new WeakMap<D1Database, string>();
+const app = {
+  request(input: RequestInfo | URL, init?: RequestInit, env?: Bindings) {
+    const cookie = env?.DB ? paymentCookies.get(env.DB) : undefined;
+    const headers = new Headers(init?.headers);
+    if (cookie && !headers.has('Cookie')) headers.set('Cookie', cookie);
+    return rawApp.request(input, { ...init, headers }, env);
+  }
+};
 
 function loadMigration(name: string): string {
   return readFileSync(fileURLToPath(new URL(`../migrations/${name}`, import.meta.url)), 'utf8');
@@ -54,7 +81,8 @@ function createMemoryD1(): MockD1 {
     '0004_ledger_integrity_triggers.sql',
     '0005_catalog_and_estimates.sql',
     '0006_client_blocking.sql',
-    '0007_simplify_clients_and_prospect_estimates.sql'
+    '0007_simplify_clients_and_prospect_estimates.sql',
+    '0008_auth_and_catalog_cleanup.sql'
   ]) {
     raw.exec(loadMigration(file));
     raw.prepare('INSERT INTO d1_migrations (name) VALUES (?)').run(file);
@@ -95,7 +123,7 @@ function createMemoryD1(): MockD1 {
     } as unknown as D1PreparedStatement;
   };
 
-  return {
+  const mockDb = {
     raw,
     get queryCount() {
       return queryCount;
@@ -130,14 +158,17 @@ function createMemoryD1(): MockD1 {
       return new ArrayBuffer(0);
     }
   } as unknown as MockD1;
+  paymentCookies.set(mockDb, makeTestSessionCookie());
+  return mockDb;
 }
 
 function makeEnv(db: D1Database): Bindings {
   return {
     DB: db,
     APP_ENV: 'test',
-    APP_VERSION: '0.4.3',
-    DATABASE_LABEL: 'cloudflare-d1:payvault-db'
+    APP_VERSION: '0.5.0',
+    DATABASE_LABEL: 'cloudflare-d1:payvault-db',
+    ...TEST_AUTH_ENV
   } as unknown as Bindings;
 }
 
@@ -194,22 +225,22 @@ describe('PayVault v0.2.0 Catalog, Business QR, Decoupled Estimates & Tagged Pay
     expect(depAgreements.status).toBe(200);
     expect(depAgreements.headers.get('Deprecation')).toBe('true');
 
-    // Create reusable catalog services (recurring | one_time).
+    // Create reusable catalog services without billingType.
     const svc1Res = await app.request(
       '/api/catalog',
-      jsonReq('POST', { name: 'GST Filing', description: 'GST compliance', defaultAmountPaise: 150000, billingType: 'recurring' }),
+      jsonReq('POST', { name: 'GST Filing', description: 'GST compliance', defaultAmountPaise: 150000 }),
       env
     );
     expect(svc1Res.status).toBe(201);
     const svc1 = (await svc1Res.json()) as CatalogService;
 
-    expect((await app.request('/api/catalog', jsonReq('POST', { name: 'gst filing', billingType: 'recurring' }), env)).status).toBe(409);
+    expect((await app.request('/api/catalog', jsonReq('POST', { name: 'gst filing' }), env)).status).toBe(409);
     expect((await app.request('/api/catalog', jsonReq('POST', { name: 'Bad', billingType: 'monthly' }), env)).status).toBe(400);
 
     const svc2 = (await (
-      await app.request('/api/catalog', jsonReq('POST', { name: 'ITR Filing', defaultAmountPaise: 0, billingType: 'one_time' }), env)
+      await app.request('/api/catalog', jsonReq('POST', { name: 'ITR Filing', defaultAmountPaise: 0 }), env)
     ).json()) as CatalogService;
-    expect((await app.request(`/api/catalog/${svc2.id}`, jsonReq('PUT', { name: 'ITR Filing', description: 'Annual return', defaultAmountPaise: 200000, billingType: 'one_time' }), env)).status).toBe(200);
+    expect((await app.request(`/api/catalog/${svc2.id}`, jsonReq('PUT', { name: 'ITR Filing', description: 'Annual return', defaultAmountPaise: 200000 }), env)).status).toBe(200);
     expect((await app.request(`/api/catalog/${svc2.id}/status`, jsonReq('PATCH', { status: 'archived' }), env)).status).toBe(200);
     expect((await app.request(`/api/catalog/${svc2.id}/status`, jsonReq('PATCH', { status: 'active' }), env)).status).toBe(200);
 
@@ -389,7 +420,7 @@ describe('PayVault v0.2.0 Catalog, Business QR, Decoupled Estimates & Tagged Pay
     expect((await app.request('/api/payments/obligations', jsonReq('POST', { clientId: c1.id, title: 'Bad tag', amountPaise: 5000, dueDate: soonDue, periodTags: ['Jan\x002027'] }), env)).status).toBe(400);
     expect((await app.request('/api/payments/obligations', jsonReq('POST', { clientId: c1.id, title: 'Trailing newline tag', amountPaise: 5000, dueDate: soonDue, periodTags: ['Jan 2027\n'] }), env)).status).toBe(400);
     // Reject trailing control characters in catalog name and estimate title before trimming.
-    expect((await app.request('/api/catalog', jsonReq('POST', { name: 'Audit\t', billingType: 'recurring' }), env)).status).toBe(400);
+    expect((await app.request('/api/catalog', jsonReq('POST', { name: 'Audit\t' }), env)).status).toBe(400);
     expect((await app.request('/api/estimates', jsonReq('POST', { clientName: 'Pkg Client', title: 'Pkg\n', billingTerm: '1_year', items: [{ serviceName: 'GST', amountPaise: 1000 }] }), env)).status).toBe(400);
 
     // Create decoupled payment linked to estimate with multi-month tags!
@@ -506,7 +537,8 @@ describe('PayVault v0.2.0 Catalog, Business QR, Decoupled Estimates & Tagged Pay
       env
     );
     expect(bulkPayRes.status).toBe(201);
-    expect(db.queryCount).toBeLessThanOrEqual(3);
+    // 1 auth session lookup + bulk payment queries <= 4.
+    expect(db.queryCount).toBeLessThanOrEqual(4);
 
     expect(((await (await app.request('/api/payments/transactions', {}, env)).json()) as TransactionPage).total).toBe(3);
 
@@ -611,6 +643,10 @@ describe('PayVault v0.2.0 Catalog, Business QR, Decoupled Estimates & Tagged Pay
         return makeStmt(sql);
       }
     } as unknown as D1Database;
+
+    // Apply migration 0008 and sign a stateless JWT session for the upgraded DB API check.
+    raw.exec(loadMigration('0008_auth_and_catalog_cleanup.sql'));
+    paymentCookies.set(upgradeDb, makeTestSessionCookie());
 
     const estRes = await app.request('/api/estimates/leg-e1', {}, makeEnv(upgradeDb));
     expect(estRes.status).toBe(200);

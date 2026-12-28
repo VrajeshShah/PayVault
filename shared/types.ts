@@ -1,5 +1,17 @@
 export type ThemeName = 'dark' | 'light';
 
+export interface AuthUser {
+  email: string;
+  name: string;
+  picture: string;
+}
+
+export interface AuthSessionResponse {
+  authenticated: boolean;
+  configured: boolean;
+  user: AuthUser | null;
+}
+
 export interface AppInfo {
   name: string;
   version: string;
@@ -125,7 +137,6 @@ export interface ApiErrorBody {
 // --- PayVault v0.2.0 Service Catalog, Estimates & Payment Domain ---
 
 export type PeriodType = 'one_time' | '1_month' | '3_months' | '6_months' | '1_year' | 'custom_days';
-export type ServiceBillingType = 'one_time' | 'recurring';
 
 export type CatalogServiceStatus = 'active' | 'archived';
 
@@ -134,7 +145,6 @@ export interface CatalogService {
   name: string;
   description: string;
   defaultAmountPaise: number;
-  billingType: ServiceBillingType;
   status: CatalogServiceStatus;
   createdAt: string;
   updatedAt: string;
@@ -144,7 +154,6 @@ export interface CatalogServiceInput {
   name: string;
   description?: string;
   defaultAmountPaise?: number;
-  billingType?: ServiceBillingType;
 }
 
 export type EstimateStatus = 'draft' | 'sent' | 'approved' | 'declined';

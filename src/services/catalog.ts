@@ -2,8 +2,7 @@ import type {
   CatalogService,
   CatalogServiceInput,
   CatalogServiceStatus,
-  PeriodType,
-  ServiceBillingType
+  PeriodType
 } from '../../shared/types';
 import { generateHexId, utcNowRFC3339 } from '../lib/db';
 import { validateNonNegativePaise } from '../lib/money';
@@ -19,7 +18,6 @@ export const VALID_PERIOD_TYPES = new Set<string>([
   'custom_days'
 ]);
 
-const VALID_BILLING_TYPES = new Set<string>(['one_time', 'recurring']);
 const VALID_CATALOG_STATUSES = new Set<string>(['all', 'active', 'archived']);
 
 interface CatalogRow {
@@ -27,16 +25,15 @@ interface CatalogRow {
   name: string;
   description: string;
   default_amount_paise: number;
-  billing_type: string;
   status: string;
   created_at: string;
   updated_at: string;
 }
 
 const CATALOG_SELECT = {
-  all: 'SELECT id, name, description, default_amount_paise, billing_type, status, created_at, updated_at FROM service_catalog ORDER BY name COLLATE NOCASE, id LIMIT 200',
-  active: "SELECT id, name, description, default_amount_paise, billing_type, status, created_at, updated_at FROM service_catalog WHERE status = 'active' ORDER BY name COLLATE NOCASE, id LIMIT 200",
-  archived: "SELECT id, name, description, default_amount_paise, billing_type, status, created_at, updated_at FROM service_catalog WHERE status = 'archived' ORDER BY name COLLATE NOCASE, id LIMIT 200"
+  all: 'SELECT id, name, description, default_amount_paise, status, created_at, updated_at FROM service_catalog ORDER BY name COLLATE NOCASE, id LIMIT 200',
+  active: "SELECT id, name, description, default_amount_paise, status, created_at, updated_at FROM service_catalog WHERE status = 'active' ORDER BY name COLLATE NOCASE, id LIMIT 200",
+  archived: "SELECT id, name, description, default_amount_paise, status, created_at, updated_at FROM service_catalog WHERE status = 'archived' ORDER BY name COLLATE NOCASE, id LIMIT 200"
 } as const;
 
 function mapCatalogRow(row: CatalogRow): CatalogService {
@@ -45,7 +42,6 @@ function mapCatalogRow(row: CatalogRow): CatalogService {
     name: row.name,
     description: row.description,
     defaultAmountPaise: Number(row.default_amount_paise),
-    billingType: row.billing_type as ServiceBillingType,
     status: row.status as CatalogServiceStatus,
     createdAt: row.created_at,
     updatedAt: row.updated_at
@@ -73,7 +69,6 @@ function validateCatalogInput(input: CatalogServiceInput): {
   name: string;
   description: string;
   defaultAmountPaise: number;
-  billingType: ServiceBillingType;
 } {
   assertNoControlChars('service name', input.name);
   const name = validateMaxRunes('service name', input.name.trim(), MAX_NAME_LEN);
@@ -82,11 +77,7 @@ function validateCatalogInput(input: CatalogServiceInput): {
   }
   const description = validateMaxRunes('service description', (input.description ?? '').trim(), MAX_TEXT_LEN);
   const defaultAmountPaise = validateNonNegativePaise(input.defaultAmountPaise ?? 0, 'defaultAmountPaise');
-  const billingType = (input.billingType ?? 'recurring') as ServiceBillingType;
-  if (!VALID_BILLING_TYPES.has(billingType)) {
-    throw new AppError(400, 'INVALID_INPUT', 'invalid input: billingType must be "one_time" or "recurring"');
-  }
-  return { name, description, defaultAmountPaise, billingType };
+  return { name, description, defaultAmountPaise };
 }
 
 function mapUniqueNameError(err: unknown): never {
@@ -114,9 +105,9 @@ export async function createCatalogService(db: D1Database, rawInput: CatalogServ
   try {
     await db
       .prepare(
-        "INSERT INTO service_catalog (id, name, description, default_amount_paise, billing_type, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'active', ?, ?)"
+        "INSERT INTO service_catalog (id, name, description, default_amount_paise, status, created_at, updated_at) VALUES (?, ?, ?, ?, 'active', ?, ?)"
       )
-      .bind(id, clean.name, clean.description, clean.defaultAmountPaise, clean.billingType, now, now)
+      .bind(id, clean.name, clean.description, clean.defaultAmountPaise, now, now)
       .run();
   } catch (err) {
     mapUniqueNameError(err);
@@ -136,9 +127,9 @@ export async function updateCatalogService(
   try {
     row = await db
       .prepare(
-        'UPDATE service_catalog SET name = ?, description = ?, default_amount_paise = ?, billing_type = ?, updated_at = ? WHERE id = ? RETURNING id, name, description, default_amount_paise, billing_type, status, created_at, updated_at'
+        'UPDATE service_catalog SET name = ?, description = ?, default_amount_paise = ?, updated_at = ? WHERE id = ? RETURNING id, name, description, default_amount_paise, status, created_at, updated_at'
       )
-      .bind(clean.name, clean.description, clean.defaultAmountPaise, clean.billingType, now, id)
+      .bind(clean.name, clean.description, clean.defaultAmountPaise, now, id)
       .first<CatalogRow>();
   } catch (err) {
     mapUniqueNameError(err);
@@ -162,7 +153,7 @@ export async function setCatalogServiceStatus(
   const now = utcNowRFC3339();
   const row = await db
     .prepare(
-      'UPDATE service_catalog SET status = ?, updated_at = ? WHERE id = ? RETURNING id, name, description, default_amount_paise, billing_type, status, created_at, updated_at'
+      'UPDATE service_catalog SET status = ?, updated_at = ? WHERE id = ? RETURNING id, name, description, default_amount_paise, status, created_at, updated_at'
     )
     .bind(status, now, id)
     .first<CatalogRow>();

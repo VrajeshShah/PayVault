@@ -1,10 +1,38 @@
+import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { app } from './index';
+import { app as rawApp } from './index';
 import type { Bindings } from './env';
 import type { AppInfo, Client, ClientPage, Service, ServicePage } from '../shared/types';
+
+const TEST_SESSION_SECRET = 'test-session-secret-must-be-at-least-32-bytes-long';
+const TEST_AUTH_ENV = {
+  GOOGLE_CLIENT_ID: 'test-client.apps.googleusercontent.com',
+  GOOGLE_CLIENT_SECRET: 'test-secret',
+  SESSION_SECRET: TEST_SESSION_SECRET,
+  ALLOWED_EMAILS: 'owner@example.com'
+};
+function makeTestSessionCookie(email = 'owner@example.com'): string {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+  const payload = Buffer.from(
+    JSON.stringify({ sub: email, email, name: 'Owner', picture: '', iat: nowSec, exp: nowSec + 604800 })
+  ).toString('base64url');
+  const sig = createHmac('sha256', TEST_SESSION_SECRET).update(`${header}.${payload}`).digest('base64url');
+  return `pv_session=${header}.${payload}.${sig}`;
+}
+const authCookies = new WeakMap<D1Database, string>();
+const app = {
+  request(input: RequestInfo | URL, init?: RequestInit, env?: Bindings) {
+    const cookie = env?.DB ? authCookies.get(env.DB) : undefined;
+    if (!cookie) return rawApp.request(input, init, env);
+    const headers = new Headers(init?.headers);
+    if (!headers.has('Cookie')) headers.set('Cookie', cookie);
+    return rawApp.request(input, { ...init, headers }, env);
+  }
+};
 
 function loadMigration(name: string): string {
   return readFileSync(fileURLToPath(new URL(`../migrations/${name}`, import.meta.url)), 'utf8');
@@ -34,7 +62,8 @@ function createMemoryD1(applyMigrations = true): MockD1 {
       '0004_ledger_integrity_triggers.sql',
       '0005_catalog_and_estimates.sql',
       '0006_client_blocking.sql',
-      '0007_simplify_clients_and_prospect_estimates.sql'
+      '0007_simplify_clients_and_prospect_estimates.sql',
+      '0008_auth_and_catalog_cleanup.sql'
     ]) {
       raw.exec(loadMigration(file));
       raw.prepare('INSERT INTO d1_migrations (name) VALUES (?)').run(file);
@@ -75,7 +104,7 @@ function createMemoryD1(applyMigrations = true): MockD1 {
     return stmt as unknown as D1PreparedStatement;
   };
 
-  return {
+  const mockDb = {
     raw,
     get queryCount() {
       return queryCount;
@@ -101,14 +130,19 @@ function createMemoryD1(applyMigrations = true): MockD1 {
       return new ArrayBuffer(0);
     }
   } as unknown as MockD1;
+  if (applyMigrations) {
+    authCookies.set(mockDb, makeTestSessionCookie());
+  }
+  return mockDb;
 }
 
 function makeEnv(db: MockD1): Bindings {
   return {
     DB: db,
     APP_ENV: 'test',
-    APP_VERSION: '0.4.3',
+    APP_VERSION: '0.5.0',
     DATABASE_LABEL: 'cloudflare-d1:payvault-db',
+    ...TEST_AUTH_ENV,
     ASSETS: {
       fetch: async () => new Response('<html><body>SPA</body></html>', { status: 200, headers: { 'Content-Type': 'text/html' } })
     } as unknown as Fetcher
@@ -197,8 +231,8 @@ describe('PayVault Worker API (M1 + M2 parity)', () => {
     const info = (await infoRes.json()) as AppInfo;
     expect(info).toEqual({
       name: 'PayVault',
-      version: '0.4.3',
-      schemaVersion: 7,
+      version: '0.5.0',
+      schemaVersion: 8,
       databasePath: 'cloudflare-d1:payvault-db',
       theme: 'dark'
     });
@@ -307,7 +341,8 @@ describe('PayVault Worker API (M1 + M2 parity)', () => {
     const searchRes = await app.request('/api/clients?search=100%25_&status=active&limit=500&offset=-10', {}, env);
     expect(searchRes.status).toBe(200);
     const page = (await searchRes.json()) as ClientPage;
-    expect(db.queryCount).toBeLessThanOrEqual(2);
+    // 1 auth session lookup + 2 client list queries (count + page) <= 3.
+    expect(db.queryCount).toBeLessThanOrEqual(3);
     expect(page.limit).toBe(100);
     expect(page.offset).toBe(0);
     expect(page.total).toBe(1);

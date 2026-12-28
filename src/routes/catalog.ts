@@ -1,6 +1,5 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import type { ServiceBillingType } from '../../shared/types';
 import type { AppEnv } from '../env';
 import { parseJsonBody } from '../lib/validation';
 import {
@@ -13,8 +12,7 @@ import {
 const catalogInputSchema = z.strictObject({
   name: z.string(),
   description: z.string().optional().default(''),
-  defaultAmountPaise: z.number().int().min(0).max(999_999_999_999).optional().default(0),
-  billingType: z.enum(['one_time', 'recurring']).optional().default('recurring')
+  defaultAmountPaise: z.number().int().min(0).max(999_999_999_999).optional().default(0)
 });
 
 const catalogStatusSchema = z.strictObject({
@@ -30,19 +28,13 @@ catalogRoutes.get('/', async (c) => {
 
 catalogRoutes.post('/', async (c) => {
   const body = await parseJsonBody(c.req.raw, catalogInputSchema);
-  const service = await createCatalogService(c.env.DB, {
-    ...body,
-    billingType: body.billingType as ServiceBillingType
-  });
+  const service = await createCatalogService(c.env.DB, body);
   return c.json(service, 201);
 });
 
 catalogRoutes.put('/:id', async (c) => {
   const body = await parseJsonBody(c.req.raw, catalogInputSchema);
-  const service = await updateCatalogService(c.env.DB, c.req.param('id'), {
-    ...body,
-    billingType: body.billingType as ServiceBillingType
-  });
+  const service = await updateCatalogService(c.env.DB, c.req.param('id'), body);
   return c.json(service);
 });
 

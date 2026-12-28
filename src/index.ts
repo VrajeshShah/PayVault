@@ -1,8 +1,10 @@
 import { Hono } from 'hono';
 import type { AppEnv } from './env';
+import { requireAuth } from './middleware/auth';
 import { handleAppError } from './middleware/errors';
 import { agreementsRoutes } from './routes/agreements';
 import { appInfoRoutes } from './routes/appInfo';
+import { authRoutes } from './routes/auth';
 import { catalogRoutes } from './routes/catalog';
 import { clientsRoutes } from './routes/clients';
 import { estimatesRoutes } from './routes/estimates';
@@ -27,6 +29,10 @@ const REQUEST_ID_RE = /^[a-zA-Z0-9._-]{1,128}$/;
 const ROUTE_ALLOWED_METHODS: ReadonlyArray<[RegExp, string]> = [
   [/^\/api\/health$/, 'GET'],
   [/^\/api\/app-info$/, 'GET'],
+  [/^\/api\/auth\/google$/, 'GET'],
+  [/^\/api\/auth\/callback$/, 'GET'],
+  [/^\/api\/auth\/me$/, 'GET'],
+  [/^\/api\/auth\/logout$/, 'POST'],
   [/^\/api\/overview$/, 'GET'],
   [/^\/api\/settings\/theme$/, 'GET, PUT'],
   [/^\/api\/settings\/business$/, 'GET, PUT'],
@@ -111,10 +117,13 @@ app.use('/api/*', async (c, next) => {
   await next();
 });
 
+app.use('/api/*', requireAuth);
+
 app.onError(handleAppError);
 
 app.route('/api/health', healthRoutes);
 app.route('/api/app-info', appInfoRoutes);
+app.route('/api/auth', authRoutes);
 app.route('/api/settings', settingsRoutes);
 app.route('/api/catalog', catalogRoutes);
 app.route('/api/clients', clientsRoutes);

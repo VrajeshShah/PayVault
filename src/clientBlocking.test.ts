@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
@@ -12,8 +13,34 @@ import type {
   UnblockClientResult
 } from '../shared/types';
 import type { Bindings } from './env';
-import { app } from './index';
+import { app as rawApp } from './index';
 import { addDaysISO, todayISODate } from './lib/dates';
+
+const TEST_SESSION_SECRET = 'blocking-session-secret-must-be-at-least-32-bytes';
+const TEST_AUTH_ENV = {
+  GOOGLE_CLIENT_ID: 'blocking-client.apps.googleusercontent.com',
+  GOOGLE_CLIENT_SECRET: 'blocking-secret',
+  SESSION_SECRET: TEST_SESSION_SECRET,
+  ALLOWED_EMAILS: 'owner@example.com'
+};
+function makeTestSessionCookie(email = 'owner@example.com'): string {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+  const payload = Buffer.from(
+    JSON.stringify({ sub: email, email, name: 'Owner', picture: '', iat: nowSec, exp: nowSec + 604800 })
+  ).toString('base64url');
+  const sig = createHmac('sha256', TEST_SESSION_SECRET).update(`${header}.${payload}`).digest('base64url');
+  return `pv_session=${header}.${payload}.${sig}`;
+}
+const blockingCookies = new WeakMap<D1Database, string>();
+const app = {
+  request(input: RequestInfo | URL, init?: RequestInit, env?: Bindings) {
+    const cookie = env?.DB ? blockingCookies.get(env.DB) : undefined;
+    const headers = new Headers(init?.headers);
+    if (cookie && !headers.has('Cookie')) headers.set('Cookie', cookie);
+    return rawApp.request(input, { ...init, headers }, env);
+  }
+};
 
 function loadMigration(name: string): string {
   return readFileSync(fileURLToPath(new URL(`../migrations/${name}`, import.meta.url)), 'utf8');
@@ -51,7 +78,8 @@ function createMemoryD1(): TestD1 {
     '0004_ledger_integrity_triggers.sql',
     '0005_catalog_and_estimates.sql',
     '0006_client_blocking.sql',
-    '0007_simplify_clients_and_prospect_estimates.sql'
+    '0007_simplify_clients_and_prospect_estimates.sql',
+    '0008_auth_and_catalog_cleanup.sql'
   ]) {
     raw.exec(loadMigration(file));
     raw.prepare('INSERT INTO d1_migrations (name) VALUES (?)').run(file);
@@ -93,7 +121,7 @@ function createMemoryD1(): TestD1 {
     } as unknown as D1PreparedStatement;
   };
 
-  return {
+  const mockDb = {
     raw,
     get queryCount() {
       return queryCount;
@@ -136,14 +164,17 @@ function createMemoryD1(): TestD1 {
       return new ArrayBuffer(0);
     }
   } as unknown as TestD1;
+  blockingCookies.set(mockDb, makeTestSessionCookie());
+  return mockDb;
 }
 
 function makeEnv(db: D1Database): Bindings {
   return {
     DB: db,
     APP_ENV: 'test',
-    APP_VERSION: '0.4.3',
-    DATABASE_LABEL: 'cloudflare-d1:payvault-db'
+    APP_VERSION: '0.5.0',
+    DATABASE_LABEL: 'cloudflare-d1:payvault-db',
+    ...TEST_AUTH_ENV
   } as unknown as Bindings;
 }
 

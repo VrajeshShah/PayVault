@@ -33,8 +33,7 @@
   const serviceOptions = $derived<SelectOption[]>(
     catalogServices.map((s) => ({
       value: s.id,
-      label: s.name,
-      meta: s.billingType === 'one_time' ? 'One-time' : 'Recurring'
+      label: s.name
     }))
   );
 

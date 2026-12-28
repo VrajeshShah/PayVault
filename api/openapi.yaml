@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: PayVault API
-  version: 0.4.3
+  version: 0.5.0
   description: HTTP API for PayVault running on Cloudflare Workers, Hono, and D1.
 servers:
   - url: http://app:8787
@@ -36,6 +36,90 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AppInfo'
+  /api/auth/google:
+    get:
+      summary: Start Google OAuth 2.0 Authorization Code + PKCE sign-in
+      operationId: startGoogleAuth
+      responses:
+        '302':
+          description: Redirect to Google consent screen or login error page when auth is unconfigured
+          headers:
+            Location:
+              schema:
+                type: string
+            Set-Cookie:
+              schema:
+                type: string
+  /api/auth/callback:
+    get:
+      summary: Handle Google OAuth 2.0 callback and create session
+      operationId: handleGoogleAuthCallback
+      parameters:
+        - name: code
+          in: query
+          schema:
+            type: string
+        - name: state
+          in: query
+          schema:
+            type: string
+        - name: error
+          in: query
+          schema:
+            type: string
+      responses:
+        '302':
+          description: Redirect to application root or login error state
+          headers:
+            Location:
+              schema:
+                type: string
+            Set-Cookie:
+              schema:
+                type: string
+  /api/auth/me:
+    get:
+      summary: Check current authenticated session
+      operationId: getAuthSession
+      responses:
+        '200':
+          description: Current authentication status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthSessionResponse'
+  /api/auth/logout:
+    post:
+      summary: Clear session cookie
+      operationId: logout
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        '200':
+          description: Session cleared
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok]
+                properties:
+                  ok:
+                    type: boolean
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
   /api/settings/theme:
     get:
       summary: Get saved theme preference
@@ -47,6 +131,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ThemeResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
     put:
       summary: Update theme preference
       operationId: setTheme
@@ -71,6 +157,8 @@ paths:
                 $ref: '#/components/schemas/ThemeResponse'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
         '413':
@@ -88,6 +176,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BusinessProfile'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
     put:
       summary: Update business profile and uploaded payment QR image
       operationId: setBusinessProfile
@@ -106,6 +196,8 @@ paths:
                 $ref: '#/components/schemas/BusinessProfile'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
         '413':
@@ -138,6 +230,8 @@ paths:
                       $ref: '#/components/schemas/CatalogService'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
     post:
       summary: Create a reusable catalog service
       operationId: createCatalogService
@@ -156,6 +250,8 @@ paths:
                 $ref: '#/components/schemas/CatalogService'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
         '409':
@@ -185,6 +281,8 @@ paths:
                 $ref: '#/components/schemas/CatalogService'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
@@ -222,6 +320,8 @@ paths:
                 $ref: '#/components/schemas/CatalogService'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
@@ -268,6 +368,8 @@ paths:
                 $ref: '#/components/schemas/ClientPage'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
     post:
       summary: Create a client
       operationId: createClient
@@ -286,6 +388,8 @@ paths:
                 $ref: '#/components/schemas/Client'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
         '413':
@@ -307,6 +411,8 @@ paths:
                 $ref: '#/components/schemas/Client'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
     put:
@@ -329,6 +435,8 @@ paths:
                 $ref: '#/components/schemas/Client'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
@@ -364,6 +472,8 @@ paths:
                 $ref: '#/components/schemas/Client'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
@@ -399,6 +509,8 @@ paths:
                 $ref: '#/components/schemas/Client'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
@@ -430,6 +542,8 @@ paths:
                 $ref: '#/components/schemas/UnblockClientResult'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
@@ -461,6 +575,8 @@ paths:
                 $ref: '#/components/schemas/ExtendClientResult'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
@@ -507,6 +623,8 @@ paths:
                 $ref: '#/components/schemas/ServicePage'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
     post:
@@ -527,6 +645,8 @@ paths:
                 $ref: '#/components/schemas/Service'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
@@ -556,6 +676,8 @@ paths:
                 $ref: '#/components/schemas/Service'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
@@ -595,6 +717,8 @@ paths:
                 $ref: '#/components/schemas/Service'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
@@ -638,6 +762,8 @@ paths:
                 $ref: '#/components/schemas/AgreementPage'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
     post:
       summary: Create a billing agreement and optional initial obligations (deprecated)
       deprecated: true
@@ -663,6 +789,8 @@ paths:
                     type: integer
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
@@ -718,6 +846,8 @@ paths:
                 $ref: '#/components/schemas/EstimatePage'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
     post:
       summary: Create a client estimate with service line items
       operationId: createEstimate
@@ -736,6 +866,8 @@ paths:
                 $ref: '#/components/schemas/Estimate'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
@@ -759,6 +891,8 @@ paths:
                 $ref: '#/components/schemas/Estimate'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
     put:
@@ -781,6 +915,8 @@ paths:
                 $ref: '#/components/schemas/Estimate'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
@@ -818,6 +954,8 @@ paths:
                 $ref: '#/components/schemas/Estimate'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
@@ -837,6 +975,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/OverviewSummary'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
   /api/payments/obligations:
     get:
       summary: List payment obligations with filter and pagination
@@ -877,6 +1017,8 @@ paths:
                 $ref: '#/components/schemas/ObligationPage'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
     post:
       summary: Create a manual payment obligation
       operationId: createObligation
@@ -895,6 +1037,8 @@ paths:
                 $ref: '#/components/schemas/Obligation'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
@@ -942,6 +1086,8 @@ paths:
                     $ref: '#/components/schemas/Extension'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
@@ -986,6 +1132,8 @@ paths:
                 $ref: '#/components/schemas/TransactionPage'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
     post:
       summary: Record a payment transaction and allocate to obligations
       operationId: recordPayment
@@ -1004,6 +1152,8 @@ paths:
                 $ref: '#/components/schemas/Transaction'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
@@ -1041,6 +1191,8 @@ paths:
                 $ref: '#/components/schemas/Transaction'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
@@ -1075,6 +1227,18 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ApiErrorBody'
+    Unauthorized:
+      description: Authentication required or not configured
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorBody'
+    MethodNotAllowed:
+      description: HTTP method not allowed for this endpoint
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorBody'
     NotFound:
       description: Resource not found
       content:
@@ -1100,6 +1264,28 @@ components:
           schema:
             $ref: '#/components/schemas/ApiErrorBody'
   schemas:
+    AuthUser:
+      type: object
+      required: [email, name, picture]
+      properties:
+        email:
+          type: string
+        name:
+          type: string
+        picture:
+          type: string
+    AuthSessionResponse:
+      type: object
+      required: [authenticated, configured, user]
+      properties:
+        authenticated:
+          type: boolean
+        configured:
+          type: boolean
+        user:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/AuthUser'
     ThemeResponse:
       type: object
       required: [theme]
@@ -1177,13 +1363,9 @@ components:
           minimum: 0
           maximum: 999999999999
           default: 0
-        billingType:
-          type: string
-          enum: [one_time, recurring]
-          default: recurring
     CatalogService:
       type: object
-      required: [id, name, description, defaultAmountPaise, billingType, status, createdAt, updatedAt]
+      required: [id, name, description, defaultAmountPaise, status, createdAt, updatedAt]
       properties:
         id:
           type: string
@@ -1193,9 +1375,6 @@ components:
           type: string
         defaultAmountPaise:
           type: integer
-        billingType:
-          type: string
-          enum: [one_time, recurring]
         status:
           type: string
           enum: [active, archived]

@@ -1,6 +1,7 @@
 import type {
   ApiErrorBody,
   AppInfo,
+  AuthSessionResponse,
   BlockClientInput,
   BusinessProfile,
   CatalogService,
@@ -38,6 +39,12 @@ import type {
 
 export type * from '../../../shared/types';
 
+let unauthorizedHandler: (() => void) | null = null;
+
+export function setUnauthorizedHandler(fn: (() => void) | null): void {
+  unauthorizedHandler = fn;
+}
+
 async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
   if (init?.body !== undefined && !headers.has('Content-Type')) {
@@ -45,6 +52,9 @@ async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
   }
   const response = await fetch(path, { ...init, headers });
   if (!response.ok) {
+    if (response.status === 401 && !path.startsWith('/api/auth/') && unauthorizedHandler) {
+      unauthorizedHandler();
+    }
     let message = `Request failed (${response.status})`;
     try {
       const payload = (await response.json()) as Partial<ApiErrorBody>;
@@ -60,6 +70,17 @@ async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
     return undefined as T;
   }
   return (await response.json()) as T;
+}
+
+export async function getAuthSession(): Promise<AuthSessionResponse> {
+  return apiRequest<AuthSessionResponse>('/api/auth/me');
+}
+
+export async function logout(): Promise<void> {
+  await apiRequest<{ ok: boolean }>('/api/auth/logout', {
+    method: 'POST',
+    body: JSON.stringify({})
+  });
 }
 
 export async function getAppInfo(): Promise<AppInfo> {

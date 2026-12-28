@@ -25,13 +25,12 @@ const baseService: CatalogService = {
   name: 'GST Filing',
   description: 'Monthly compliance',
   defaultAmountPaise: 0,
-  billingType: 'recurring',
   status: 'active',
   createdAt: '2026-12-25T00:00:00Z',
   updatedAt: '2026-12-25T00:00:00Z'
 };
 
-describe('Settings page (v0.2.0)', () => {
+describe('Settings page (v0.5.0)', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     mockGetBusinessProfile.mockResolvedValue({
@@ -41,7 +40,7 @@ describe('Settings page (v0.2.0)', () => {
       qrImageDataUrl: ''
     });
     mockListCatalogServices.mockResolvedValue([baseService]);
-    mockCreateCatalogService.mockResolvedValue({ ...baseService, id: 'cat-2', name: 'ITR Filing', billingType: 'one_time' });
+    mockCreateCatalogService.mockResolvedValue({ ...baseService, id: 'cat-2', name: 'ITR Filing' });
     mockUpdateCatalogService.mockResolvedValue({ ...baseService, name: 'GST Returns' });
     mockSetCatalogServiceStatus.mockResolvedValue({ ...baseService, status: 'archived' });
   });
@@ -50,7 +49,7 @@ describe('Settings page (v0.2.0)', () => {
     cleanup();
   });
 
-  it('omits Default INR and About card, and creates/edits/archives/restores catalog services with smart toggle', async () => {
+  it('omits billing type toggle, Default INR, and About card while creating/editing/archiving catalog services', async () => {
     render(Settings, { loadError: '' });
 
     await waitFor(() => {
@@ -58,17 +57,18 @@ describe('Settings page (v0.2.0)', () => {
     });
     expect(screen.queryByLabelText(/Default INR/i)).toBeNull();
     expect(screen.queryByRole('heading', { name: 'About' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Recurring' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'One-time' })).toBeNull();
 
-    // Create using One-time toggle
+    // Create with name and description only
     await fireEvent.input(screen.getByLabelText('Service name *'), { target: { value: 'ITR Filing' } });
-    await fireEvent.click(screen.getByRole('button', { name: 'One-time' }));
+    await fireEvent.input(screen.getByLabelText('Description'), { target: { value: 'Annual return' } });
     await fireEvent.click(screen.getByRole('button', { name: 'Add service' }));
     await waitFor(() => {
       expect(mockCreateCatalogService).toHaveBeenCalledWith({
         name: 'ITR Filing',
-        description: '',
-        defaultAmountPaise: 0,
-        billingType: 'one_time'
+        description: 'Annual return',
+        defaultAmountPaise: 0
       });
     });
 
@@ -80,8 +80,7 @@ describe('Settings page (v0.2.0)', () => {
       expect(mockUpdateCatalogService).toHaveBeenCalledWith('cat-1', {
         name: 'GST Returns',
         description: 'Monthly compliance',
-        defaultAmountPaise: 0,
-        billingType: 'recurring'
+        defaultAmountPaise: 0
       });
     });
 

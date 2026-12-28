@@ -4,7 +4,12 @@
 # Milestone 7: base64-encoded 32-byte random key for AES-256-GCM
 # DATA_ENCRYPTION_KEY=
 
-# Milestone 9: Google OAuth 2.0 (OIDC) single-owner allowlist
-# GOOGLE_CLIENT_ID=
-# GOOGLE_CLIENT_SECRET=
-# ALLOWED_EMAIL=
+# Google OAuth 2.0 (Authorization Code + PKCE) allowlist
+# Configure callback URL in Google Cloud Console: <origin>/api/auth/callback
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+# Random 32+ character secret used to sign stateless HS256 JWT session cookies (`openssl rand -base64 32`)
+SESSION_SECRET=
+ALLOWED_EMAILS=you@example.com
+# Optional canonical origin for OAuth redirect URI (e.g. https://payvault.example.workers.dev)
+# APP_URL=

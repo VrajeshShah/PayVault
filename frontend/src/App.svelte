@@ -1,6 +1,15 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { getAppInfo, setTheme as persistTheme, type AppInfo, type ThemeName } from './lib/api';
+  import {
+    getAppInfo,
+    getAuthSession,
+    logout,
+    setTheme as persistTheme,
+    setUnauthorizedHandler,
+    type AppInfo,
+    type AuthUser,
+    type ThemeName
+  } from './lib/api';
   import VaultIcon from './components/ui/VaultIcon.svelte';
   import Overview from './pages/Overview.svelte';
   import Clients from './pages/Clients.svelte';
@@ -18,9 +27,22 @@
     { key: 'settings', label: 'Settings' }
   ];
 
+  const AUTH_ERROR_MESSAGES: Record<string, string> = {
+    access_denied: 'Access denied. This Google account is not on the allowlist.',
+    invalid_state: 'Sign-in verification failed. Please try again.',
+    cancelled: 'Google sign-in was cancelled.',
+    oauth_failed: 'Unable to verify your Google account. Please try again.',
+    not_configured: 'Google sign-in is not configured on this server.'
+  };
+
   let activePage = $state<PageKey>('overview');
   let theme = $state<ThemeName>('dark');
   let appInfo = $state<AppInfo | null>(null);
+  let authChecked = $state(false);
+  let authConfigured = $state(true);
+  let authUser = $state<AuthUser | null>(null);
+  let authError = $state('');
+  let signingOut = $state(false);
   let savingTheme = $state(false);
   let themeError = $state('');
   let loadError = $state('');
@@ -30,8 +52,18 @@
     document.documentElement.setAttribute('data-theme', next);
   }
 
-  onMount(async () => {
-    applyTheme('dark');
+  function consumeAuthErrorQuery() {
+    const url = new URL(window.location.href);
+    const code = url.searchParams.get('auth_error');
+    if (!code) return;
+    authError = Object.hasOwn(AUTH_ERROR_MESSAGES, code)
+      ? AUTH_ERROR_MESSAGES[code]
+      : 'Unable to complete sign-in. Please try again.';
+    url.searchParams.delete('auth_error');
+    window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+  }
+
+  async function loadAppMetadata() {
     try {
       const info = await getAppInfo();
       if (userChangedTheme) {
@@ -46,7 +78,47 @@
     } catch {
       loadError = 'Workspace metadata is currently unavailable. Using default dark theme.';
     }
+  }
+
+  onMount(() => {
+    applyTheme('dark');
+    consumeAuthErrorQuery();
+    setUnauthorizedHandler(() => {
+      authUser = null;
+      authError = 'Session expired. Please sign in again.';
+    });
+    void (async () => {
+      try {
+        const session = await getAuthSession();
+        authConfigured = session.configured;
+        authUser = session.authenticated ? session.user : null;
+      } catch {
+        authUser = null;
+        if (!authError) {
+          authError = 'Unable to verify authentication status. Please refresh.';
+        }
+      } finally {
+        authChecked = true;
+      }
+      await loadAppMetadata();
+    })();
+    return () => {
+      setUnauthorizedHandler(null);
+    };
   });
+
+  async function handleSignOut() {
+    if (signingOut) return;
+    signingOut = true;
+    try {
+      await logout();
+    } catch {
+      // Clear local auth view even if the server session was already cleared.
+    } finally {
+      authUser = null;
+      signingOut = false;
+    }
+  }
 
   async function handleThemeChange(next: ThemeName) {
     if (next === theme || savingTheme) return;
@@ -71,26 +143,99 @@
   }
 </script>
 
+{#if !authChecked}
+  <div class="flex h-full items-center justify-center bg-base-200 text-base-content">
+    <div class="flex flex-col items-center gap-3">
+      <div class="flex h-10 w-10 items-center justify-center rounded-lg bg-primary text-primary-content">
+        <VaultIcon size="h-6 w-6" />
+      </div>
+      <p class="text-xs pv-muted">Checking session...</p>
+    </div>
+  </div>
+{:else if !authUser}
+  <div class="flex h-full items-center justify-center bg-base-200 px-4 text-base-content">
+    <div class="pv-panel w-full max-w-sm p-6 shadow-xl">
+      <div class="flex flex-col items-center text-center">
+        <div class="flex h-10 w-10 items-center justify-center rounded-lg bg-primary text-primary-content">
+          <VaultIcon size="h-6 w-6" />
+        </div>
+        <h1 class="mt-4 text-lg font-semibold tracking-tight">Sign in to PayVault</h1>
+        <p class="mt-1 text-xs pv-muted">Restricted access — whitelisted Google accounts only.</p>
+      </div>
+
+      {#if authError}
+        <div role="alert" class="mt-4 rounded-md border border-error/40 bg-error/10 px-3 py-2 text-xs text-error">
+          {authError}
+        </div>
+      {/if}
+
+      {#if !authConfigured}
+        <div role="alert" class="mt-4 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning">
+          Google authentication is not configured yet. Contact the administrator.
+        </div>
+      {/if}
+
+      {#if authConfigured}
+        <a
+          href="/api/auth/google"
+          class="btn btn-outline mt-5 w-full gap-2 border pv-divider bg-base-100 text-sm font-medium text-base-content hover:bg-base-300"
+        >
+          <svg class="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="currentColor" d="M21.35 11.1H12v2.98h5.36c-.23 1.24-.94 2.29-2 2.99v2.48h3.23c1.89-1.74 2.98-4.3 2.98-7.35 0-.69-.06-1.35-.22-2.1Z" />
+            <path fill="currentColor" d="M12 22c2.7 0 4.96-.9 6.61-2.45l-3.23-2.48c-.9.6-2.05.96-3.38.96-2.6 0-4.8-1.75-5.59-4.1H3.07v2.57A9.99 9.99 0 0 0 12 22Z" />
+            <path fill="currentColor" d="M6.41 13.93A5.97 5.97 0 0 1 6.09 12c0-.67.11-1.32.32-1.93V7.5H3.07A9.99 9.99 0 0 0 2 12c0 1.61.39 3.14 1.07 4.5l3.34-2.57Z" />
+            <path fill="currentColor" d="M12 5.97c1.47 0 2.79.5 3.82 1.5l2.86-2.86C16.95 2.99 14.7 2 12 2a9.99 9.99 0 0 0-8.93 5.5l3.34 2.57c.79-2.35 2.99-4.1 5.59-4.1Z" />
+          </svg>
+          Continue with Google
+        </a>
+      {:else}
+        <button
+          type="button"
+          disabled
+          class="btn btn-outline mt-5 w-full gap-2 border pv-divider bg-base-100 text-sm font-medium opacity-60"
+        >
+          Continue with Google
+        </button>
+      {/if}
+
+      {#if appInfo}
+        <p class="mt-4 text-center text-xs pv-muted opacity-60 tabular-nums">
+          PayVault · v{appInfo.version}
+        </p>
+      {/if}
+    </div>
+  </div>
+{:else}
 <div class="flex h-full flex-col bg-base-200 text-base-content md:flex-row">
   <!-- Mobile top bar -->
   <header class="flex shrink-0 items-center justify-between border-b pv-divider bg-base-100 px-4 py-2.5 md:hidden">
-    <div class="flex items-center gap-2">
-      <div class="flex h-6 w-6 items-center justify-center rounded-md bg-primary text-primary-content">
+    <div class="flex items-center gap-2 min-w-0">
+      <div class="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-primary text-primary-content">
         <VaultIcon size="h-4 w-4" />
       </div>
-      <span class="text-[13px] font-semibold tracking-tight">PayVault</span>
+      <span class="text-sm font-semibold tracking-tight">PayVault</span>
       {#if appInfo}
-        <span class="text-[11px] pv-muted tabular-nums">v{appInfo.version}</span>
+        <span class="text-xs pv-muted tabular-nums">v{appInfo.version}</span>
       {/if}
     </div>
-    <button
-      type="button"
-      class="flex h-7 w-7 items-center justify-center rounded-md border pv-divider pv-muted hover:text-base-content"
-      onclick={() => handleThemeChange(theme === 'dark' ? 'light' : 'dark')}
-      disabled={savingTheme}
-      aria-label="Toggle theme"
-      title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-    >
+    <div class="flex items-center gap-1.5">
+      <button
+        type="button"
+        class="btn btn-xs btn-ghost pv-muted hover:text-base-content"
+        onclick={handleSignOut}
+        disabled={signingOut}
+        aria-label="Sign out"
+      >
+        Sign out
+      </button>
+      <button
+        type="button"
+        class="flex h-7 w-7 items-center justify-center rounded-md border pv-divider pv-muted hover:text-base-content"
+        onclick={() => handleThemeChange(theme === 'dark' ? 'light' : 'dark')}
+        disabled={savingTheme}
+        aria-label="Toggle theme"
+        title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+      >
       {#if theme === 'dark'}
         <svg class="h-3.5 w-3.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
           <circle cx="8" cy="8" r="2.8" />
@@ -102,16 +247,17 @@
         </svg>
       {/if}
     </button>
+    </div>
   </header>
 
   <!-- Desktop Linear sidebar -->
   <aside class="pv-sidebar hidden w-56 shrink-0 flex-col md:flex">
     <div class="flex items-center gap-2.5 px-4 py-4">
       <div class="flex h-7 w-7 items-center justify-center rounded-md bg-primary text-primary-content">
-        <VaultIcon size="h-[17px] w-[17px]" />
+        <VaultIcon size="h-4 w-4" />
       </div>
       <div class="min-w-0 flex-1">
-        <p class="truncate text-[13.5px] font-semibold leading-tight tracking-tight">PayVault</p>
+        <p class="truncate text-sm font-semibold leading-tight tracking-tight">PayVault</p>
       </div>
     </div>
 
@@ -120,7 +266,7 @@
         <button
           type="button"
           aria-current={activePage === item.key ? 'page' : undefined}
-          class="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-[13px] font-medium transition-colors {activePage === item.key
+          class="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-sm font-medium transition-colors {activePage === item.key
             ? 'bg-base-300 text-base-content'
             : 'pv-muted hover:bg-base-300/60 hover:text-base-content'}"
           onclick={() => (activePage = item.key)}
@@ -191,8 +337,19 @@
         </button>
       </div>
       {#if themeError}
-        <p role="alert" class="px-1 text-[11px] text-error">{themeError}</p>
+        <p role="alert" class="px-1 text-xs text-error">{themeError}</p>
       {/if}
+      <div class="flex items-center justify-between gap-2 px-1">
+        <span class="truncate text-xs pv-muted" title={authUser.email}>{authUser.email}</span>
+        <button
+          type="button"
+          class="btn btn-xs btn-ghost shrink-0 px-1.5 pv-muted hover:text-base-content"
+          onclick={handleSignOut}
+          disabled={signingOut}
+        >
+          Sign out
+        </button>
+      </div>
       <p
         class="px-1 text-[10.5px] leading-none pv-muted opacity-55 tabular-nums select-none"
         title={appInfo ? `PayVault v${appInfo.version} · Schema v${appInfo.schemaVersion}` : 'PayVault'}
@@ -263,3 +420,4 @@
     {/each}
   </nav>
 </div>
+{/if}

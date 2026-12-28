@@ -8,8 +8,7 @@
     setCatalogServiceStatus,
     updateCatalogService,
     type BusinessProfile,
-    type CatalogService,
-    type ServiceBillingType
+    type CatalogService
   } from '../lib/api';
 
   interface Props {
@@ -33,7 +32,6 @@
   let editingId = $state<string | null>(null);
   let svcName = $state('');
   let svcDesc = $state('');
-  let svcBillingType = $state<ServiceBillingType>('recurring');
   let savingService = $state(false);
 
   async function loadSettingsData() {
@@ -112,14 +110,12 @@
     editingId = null;
     svcName = '';
     svcDesc = '';
-    svcBillingType = 'recurring';
   }
 
   function startEditService(svc: CatalogService) {
     editingId = svc.id;
     svcName = svc.name;
     svcDesc = svc.description;
-    svcBillingType = svc.billingType;
     catalogError = '';
     catalogMessage = '';
   }
@@ -138,8 +134,7 @@
       const input = {
         name: svcName.trim(),
         description: svcDesc.trim(),
-        defaultAmountPaise: 0,
-        billingType: svcBillingType
+        defaultAmountPaise: 0
       };
       if (editingId) {
         await updateCatalogService(editingId, input);
@@ -212,7 +207,7 @@
         {#if qrImageDataUrl}
           <img src={qrImageDataUrl} alt="Uploaded payment QR" class="h-24 w-24 rounded border pv-divider bg-white object-contain p-1" />
         {:else}
-          <div class="flex h-24 w-24 items-center justify-center rounded border border-dashed pv-divider text-[11px] pv-muted text-center px-2">
+          <div class="flex h-24 w-24 items-center justify-center rounded border border-dashed pv-divider text-xs pv-muted text-center px-2">
             No QR uploaded
           </div>
         {/if}
@@ -238,7 +233,7 @@
   <section class="pv-panel p-5 space-y-4">
     <div>
       <h2 class="text-sm font-semibold">Service catalog</h2>
-      <p class="mt-0.5 text-xs pv-muted">Register your N reusable services as One-time or Recurring. Set exact period and client-specific pricing on each estimate.</p>
+      <p class="mt-0.5 text-xs pv-muted">Register your reusable services. Set exact period and client-specific pricing on each estimate.</p>
     </div>
 
     {#if catalogError}
@@ -250,45 +245,20 @@
 
     <form class="grid gap-3 rounded-md border pv-divider bg-base-200/60 p-3.5 sm:grid-cols-12 items-end" onsubmit={handleSaveService} novalidate>
       <div class="sm:col-span-5">
-        <label for="cat-name" class="block text-[11px] font-medium">Service name *</label>
+        <label for="cat-name" class="block text-xs font-medium">Service name *</label>
         <input id="cat-name" type="text" class="input input-sm mt-1 w-full border pv-divider bg-base-100" placeholder="e.g. GST Filing" bind:value={svcName} />
       </div>
-      <div class="sm:col-span-4">
-        <span class="block text-[11px] font-medium mb-1">Type</span>
-        <div role="group" aria-label="Service billing type" class="grid grid-cols-2 rounded-md border pv-divider bg-base-100 p-0.5">
-          <button
-            type="button"
-            aria-pressed={svcBillingType === 'recurring'}
-            class="rounded px-2 py-1 text-xs font-medium transition-colors {svcBillingType === 'recurring'
-              ? 'bg-primary text-primary-content'
-              : 'pv-muted hover:text-base-content'}"
-            onclick={() => (svcBillingType = 'recurring')}
-          >
-            Recurring
-          </button>
-          <button
-            type="button"
-            aria-pressed={svcBillingType === 'one_time'}
-            class="rounded px-2 py-1 text-xs font-medium transition-colors {svcBillingType === 'one_time'
-              ? 'bg-primary text-primary-content'
-              : 'pv-muted hover:text-base-content'}"
-            onclick={() => (svcBillingType = 'one_time')}
-          >
-            One-time
-          </button>
-        </div>
+      <div class="sm:col-span-5">
+        <label for="cat-desc" class="block text-xs font-medium">Description</label>
+        <input id="cat-desc" type="text" class="input input-sm mt-1 w-full border pv-divider bg-base-100" placeholder="Optional internal note" bind:value={svcDesc} />
       </div>
-      <div class="sm:col-span-3 flex gap-1.5 justify-end">
+      <div class="sm:col-span-2 flex gap-1.5 justify-end">
         {#if editingId}
           <button type="button" class="btn btn-sm btn-ghost" onclick={resetServiceForm}>Cancel</button>
         {/if}
         <button type="submit" class="btn btn-sm btn-primary" disabled={savingService}>
           {savingService ? 'Saving...' : editingId ? 'Update' : 'Add service'}
         </button>
-      </div>
-      <div class="sm:col-span-12">
-        <label for="cat-desc" class="block text-[11px] font-medium">Description</label>
-        <input id="cat-desc" type="text" class="input input-sm mt-1 w-full border pv-divider bg-base-100" placeholder="Optional internal note" bind:value={svcDesc} />
       </div>
     </form>
 
@@ -303,11 +273,8 @@
             <div class="min-w-0">
               <div class="flex flex-wrap items-center gap-2">
                 <span class="font-medium truncate">{svc.name}</span>
-                <span class="rounded border px-1.5 py-0.5 text-[10px] font-medium {svc.billingType === 'recurring' ? 'border-primary/40 bg-primary/10 text-primary' : 'pv-divider pv-muted'}">
-                  {svc.billingType === 'recurring' ? 'Recurring' : 'One-time'}
-                </span>
                 {#if svc.status === 'archived'}
-                  <span class="rounded border pv-divider px-1.5 py-0.5 text-[10px] pv-muted">Archived</span>
+                  <span class="rounded border pv-divider px-1.5 py-0.5 text-xs pv-muted">Archived</span>
                 {/if}
               </div>
               {#if svc.description}
