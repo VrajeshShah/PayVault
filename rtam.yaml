@@ -1,7 +1,6 @@
 schema_version: 1
 stack: typescript
-owners: ["@platform-team"]
-# gate_image: ""  # optional @sha256 pin for --ci; omitted uses ghcr.io/vrajeshshah/rtam-gates:<rtam version>
+# gate_images:  # optional pinned version tags (e.g. :1.8.1) or @sha256 digests for --ci; omitted uses ghcr.io/vrajeshshah/rtam-gates-{core,dast,ui}:<rtam version>
 service:
     type: http-api
     exposed_surfaces: ["http"]
@@ -82,8 +81,12 @@ mutation:
     min_mutant_coverage_percent: 70
     campaign_timeout_seconds: 120
     on_timeout: fail
-dast:                                                                                                                                                                                                                                 
-    startup_timeout_seconds: 60                                                                                                                                                                                                       
-    zap_rules: "/opt/rtam/zap-rules.conf"                                                                                                                                                                                             
+dast:
+    startup_timeout_seconds: 60
+    zap_rules: "/opt/rtam/zap-rules.conf"
     health_url: "http://app:8787/api/health"                                                                                                                                                                                   
     dockerfile: "Dockerfile.dast"
+ui:
+    primitives_dir: frontend/src/components/ui
+    enforce_consistency: true
+    viewports: ["375x812", "768x1024", "1440x900"]
