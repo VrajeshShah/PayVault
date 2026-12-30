@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: PayVault API
-  version: 0.5.0
+  version: 0.6.0
   description: HTTP API for PayVault running on Cloudflare Workers, Hono, and D1.
 servers:
   - url: http://app:8787
@@ -1354,10 +1354,6 @@ components:
           minLength: 1
           maxLength: 160
           pattern: "^[^\\x00-\\x1f\\x7f]*[^\\s\\x00-\\x1f\\x7f][^\\x00-\\x1f\\x7f]*$"
-        description:
-          type: string
-          maxLength: 2000
-          default: ''
         defaultAmountPaise:
           type: integer
           minimum: 0
@@ -1365,13 +1361,11 @@ components:
           default: 0
     CatalogService:
       type: object
-      required: [id, name, description, defaultAmountPaise, status, createdAt, updatedAt]
+      required: [id, name, defaultAmountPaise, status, createdAt, updatedAt]
       properties:
         id:
           type: string
         name:
-          type: string
-        description:
           type: string
         defaultAmountPaise:
           type: integer

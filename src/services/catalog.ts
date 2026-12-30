@@ -6,7 +6,7 @@ import type {
 } from '../../shared/types';
 import { generateHexId, utcNowRFC3339 } from '../lib/db';
 import { validateNonNegativePaise } from '../lib/money';
-import { assertNoControlChars, MAX_NAME_LEN, MAX_TEXT_LEN, requireTrimmedId, validateMaxRunes } from '../lib/validation';
+import { assertNoControlChars, MAX_NAME_LEN, requireTrimmedId, validateMaxRunes } from '../lib/validation';
 import { AppError } from '../middleware/errors';
 
 export const VALID_PERIOD_TYPES = new Set<string>([
@@ -23,7 +23,6 @@ const VALID_CATALOG_STATUSES = new Set<string>(['all', 'active', 'archived']);
 interface CatalogRow {
   id: string;
   name: string;
-  description: string;
   default_amount_paise: number;
   status: string;
   created_at: string;
@@ -31,16 +30,15 @@ interface CatalogRow {
 }
 
 const CATALOG_SELECT = {
-  all: 'SELECT id, name, description, default_amount_paise, status, created_at, updated_at FROM service_catalog ORDER BY name COLLATE NOCASE, id LIMIT 200',
-  active: "SELECT id, name, description, default_amount_paise, status, created_at, updated_at FROM service_catalog WHERE status = 'active' ORDER BY name COLLATE NOCASE, id LIMIT 200",
-  archived: "SELECT id, name, description, default_amount_paise, status, created_at, updated_at FROM service_catalog WHERE status = 'archived' ORDER BY name COLLATE NOCASE, id LIMIT 200"
+  all: 'SELECT id, name, default_amount_paise, status, created_at, updated_at FROM service_catalog ORDER BY name COLLATE NOCASE, id LIMIT 200',
+  active: "SELECT id, name, default_amount_paise, status, created_at, updated_at FROM service_catalog WHERE status = 'active' ORDER BY name COLLATE NOCASE, id LIMIT 200",
+  archived: "SELECT id, name, default_amount_paise, status, created_at, updated_at FROM service_catalog WHERE status = 'archived' ORDER BY name COLLATE NOCASE, id LIMIT 200"
 } as const;
 
 function mapCatalogRow(row: CatalogRow): CatalogService {
   return {
     id: row.id,
     name: row.name,
-    description: row.description,
     defaultAmountPaise: Number(row.default_amount_paise),
     status: row.status as CatalogServiceStatus,
     createdAt: row.created_at,
@@ -67,7 +65,6 @@ export function resolvePeriodCustomDays(periodType: PeriodType, rawDays: number 
 
 function validateCatalogInput(input: CatalogServiceInput): {
   name: string;
-  description: string;
   defaultAmountPaise: number;
 } {
   assertNoControlChars('service name', input.name);
@@ -75,9 +72,8 @@ function validateCatalogInput(input: CatalogServiceInput): {
   if (!name) {
     throw new AppError(400, 'INVALID_INPUT', 'invalid input: service name is required');
   }
-  const description = validateMaxRunes('service description', (input.description ?? '').trim(), MAX_TEXT_LEN);
   const defaultAmountPaise = validateNonNegativePaise(input.defaultAmountPaise ?? 0, 'defaultAmountPaise');
-  return { name, description, defaultAmountPaise };
+  return { name, defaultAmountPaise };
 }
 
 function mapUniqueNameError(err: unknown): never {
@@ -105,9 +101,9 @@ export async function createCatalogService(db: D1Database, rawInput: CatalogServ
   try {
     await db
       .prepare(
-        "INSERT INTO service_catalog (id, name, description, default_amount_paise, status, created_at, updated_at) VALUES (?, ?, ?, ?, 'active', ?, ?)"
+        "INSERT INTO service_catalog (id, name, default_amount_paise, status, created_at, updated_at) VALUES (?, ?, ?, 'active', ?, ?)"
       )
-      .bind(id, clean.name, clean.description, clean.defaultAmountPaise, now, now)
+      .bind(id, clean.name, clean.defaultAmountPaise, now, now)
       .run();
   } catch (err) {
     mapUniqueNameError(err);
@@ -127,9 +123,9 @@ export async function updateCatalogService(
   try {
     row = await db
       .prepare(
-        'UPDATE service_catalog SET name = ?, description = ?, default_amount_paise = ?, updated_at = ? WHERE id = ? RETURNING id, name, description, default_amount_paise, status, created_at, updated_at'
+        'UPDATE service_catalog SET name = ?, default_amount_paise = ?, updated_at = ? WHERE id = ? RETURNING id, name, default_amount_paise, status, created_at, updated_at'
       )
-      .bind(clean.name, clean.description, clean.defaultAmountPaise, now, id)
+      .bind(clean.name, clean.defaultAmountPaise, now, id)
       .first<CatalogRow>();
   } catch (err) {
     mapUniqueNameError(err);
@@ -153,7 +149,7 @@ export async function setCatalogServiceStatus(
   const now = utcNowRFC3339();
   const row = await db
     .prepare(
-      'UPDATE service_catalog SET status = ?, updated_at = ? WHERE id = ? RETURNING id, name, description, default_amount_paise, status, created_at, updated_at'
+      'UPDATE service_catalog SET status = ?, updated_at = ? WHERE id = ? RETURNING id, name, default_amount_paise, status, created_at, updated_at'
     )
     .bind(status, now, id)
     .first<CatalogRow>();

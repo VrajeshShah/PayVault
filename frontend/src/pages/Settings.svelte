@@ -31,7 +31,6 @@
   let catalogMessage = $state('');
   let editingId = $state<string | null>(null);
   let svcName = $state('');
-  let svcDesc = $state('');
   let savingService = $state(false);
 
   async function loadSettingsData() {
@@ -109,13 +108,11 @@
   function resetServiceForm() {
     editingId = null;
     svcName = '';
-    svcDesc = '';
   }
 
   function startEditService(svc: CatalogService) {
     editingId = svc.id;
     svcName = svc.name;
-    svcDesc = svc.description;
     catalogError = '';
     catalogMessage = '';
   }
@@ -133,7 +130,6 @@
     try {
       const input = {
         name: svcName.trim(),
-        description: svcDesc.trim(),
         defaultAmountPaise: 0
       };
       if (editingId) {
@@ -244,15 +240,11 @@
     {/if}
 
     <form class="grid gap-3 rounded-md border pv-divider bg-base-200/60 p-3.5 sm:grid-cols-12 items-end" onsubmit={handleSaveService} novalidate>
-      <div class="sm:col-span-5">
+      <div class="sm:col-span-9">
         <label for="cat-name" class="block text-xs font-medium">Service name *</label>
         <input id="cat-name" type="text" class="input input-sm mt-1 w-full border pv-divider bg-base-100" placeholder="e.g. GST Filing" bind:value={svcName} />
       </div>
-      <div class="sm:col-span-5">
-        <label for="cat-desc" class="block text-xs font-medium">Description</label>
-        <input id="cat-desc" type="text" class="input input-sm mt-1 w-full border pv-divider bg-base-100" placeholder="Optional internal note" bind:value={svcDesc} />
-      </div>
-      <div class="sm:col-span-2 flex gap-1.5 justify-end">
+      <div class="sm:col-span-3 flex gap-1.5 justify-end">
         {#if editingId}
           <button type="button" class="btn btn-sm btn-ghost" onclick={resetServiceForm}>Cancel</button>
         {/if}
@@ -277,9 +269,6 @@
                   <span class="rounded border pv-divider px-1.5 py-0.5 text-xs pv-muted">Archived</span>
                 {/if}
               </div>
-              {#if svc.description}
-                <p class="pv-muted mt-0.5">{svc.description}</p>
-              {/if}
             </div>
             <div class="flex gap-1.5">
               <button type="button" class="btn btn-xs btn-ghost" onclick={() => startEditService(svc)}>Edit</button>

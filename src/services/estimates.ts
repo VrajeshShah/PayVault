@@ -7,6 +7,7 @@ import type {
   EstimateStatus,
   PeriodType
 } from '../../shared/types';
+import { normalizeIndianPhone } from '../../shared/phone';
 import { parseISODate, todayISODate } from '../lib/dates';
 import { generateHexId, normalizePagination, utcNowRFC3339 } from '../lib/db';
 import { MAX_AMOUNT_PAISE, validatePositivePaise } from '../lib/money';
@@ -180,7 +181,7 @@ function validateEstimateInput(input: EstimateInput): {
   }
   const rawPhone = input.clientPhone ?? '';
   assertNoControlChars('phone', rawPhone);
-  const clientPhone = validateMaxRunes('phone', rawPhone.trim(), MAX_PHONE_LEN);
+  const clientPhone = validateMaxRunes('phone', normalizeIndianPhone(rawPhone), MAX_PHONE_LEN);
   assertNoControlChars('title', input.title);
   const title = validateMaxRunes('title', input.title.trim(), MAX_NAME_LEN);
   if (!title) {

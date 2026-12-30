@@ -12,6 +12,7 @@ import type {
   UnblockClientResult,
   UnblockPaymentMethod
 } from '../../shared/types';
+import { normalizeIndianPhone } from '../../shared/phone';
 import { parseISODate, todayISODate } from '../lib/dates';
 import { generateHexId, normalizePagination, utcNowRFC3339 } from '../lib/db';
 import {
@@ -117,11 +118,11 @@ function validateClientInput(input: ClientInput): ClientInput {
   }
   validateMaxRunes('client name', name, MAX_NAME_LEN);
   assertNoControlChars('phone', input.phone);
-  const phone = input.phone.trim();
-  if (!phone) {
+  const rawPhone = input.phone.trim();
+  if (!rawPhone) {
     throw new AppError(400, 'INVALID_INPUT', 'invalid input: mobile number is required');
   }
-  validateMaxRunes('phone', phone, MAX_PHONE_LEN);
+  const phone = validateMaxRunes('phone', normalizeIndianPhone(rawPhone), MAX_PHONE_LEN);
   return { name, phone };
 }
 

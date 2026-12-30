@@ -14,8 +14,9 @@
     type EstimateInput,
     type EstimateStatus
   } from '../lib/api';
-  import { openPrintableEstimate } from '../lib/estimatePdf';
+  import { buildEstimatePdfBlob, openPrintableEstimate } from '../lib/estimatePdf';
   import { formatDate, formatINR, formatPeriod } from '../lib/format';
+  import { copyBlobToClipboard, renderEstimateCard } from '../lib/shareCard';
   import { buildEstimateWhatsAppMessage, buildWhatsAppUrl } from '../lib/whatsapp';
 
   const statusTabs: { key: 'all' | EstimateStatus; label: string }[] = [
@@ -43,6 +44,10 @@
   let editingEstimate = $state<Estimate | null>(null);
   let submitting = $state(false);
   let formError = $state('');
+
+  const canShareFiles = $derived(
+    typeof navigator !== 'undefined' && typeof navigator.canShare === 'function'
+  );
 
   function statusBadgeClass(status: EstimateStatus): string {
     if (status === 'approved') return 'border-success/40 bg-success/10 text-success';
@@ -140,12 +145,48 @@
     }
   }
 
+  function downloadPdfBlob(blob: Blob, filename: string) {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
   function handleSendWhatsApp(est: Estimate) {
+    // Construct ClipboardItem synchronously inside click handler for Safari compatibility.
+    const copiedPromise = copyBlobToClipboard(renderEstimateCard(est, business));
     const msg = buildEstimateWhatsAppMessage(est, business);
     const url = buildWhatsAppUrl(est.clientPhone, msg);
     window.open(url, '_blank', 'noopener,noreferrer');
+    copiedPromise.then((ok) => {
+      if (ok) {
+        notice = 'Card copied — press ⌘V / Ctrl+V';
+      }
+    });
     if (est.status === 'draft') {
       handleStatus(est, 'sent').catch(() => undefined);
+    }
+  }
+
+  async function handleSharePdf(est: Estimate) {
+    error = '';
+    const msg = buildEstimateWhatsAppMessage(est, business);
+    const filename = `${est.estimateNumber}.pdf`;
+    const pdfBlob = buildEstimatePdfBlob(est, business);
+    try {
+      const file = new File([pdfBlob], filename, { type: 'application/pdf' });
+      if (navigator.canShare?.({ files: [file] })) {
+        await navigator.share({ files: [file], text: msg });
+        if (est.status === 'draft') {
+          handleStatus(est, 'sent').catch(() => undefined);
+        }
+        return;
+      }
+      downloadPdfBlob(pdfBlob, filename);
+    } catch {
+      // User dismissed share sheet; ignore silently.
     }
   }
 </script>
@@ -232,7 +273,10 @@
               <span class="text-sm font-semibold tabular-nums">{formatINR(est.totalPaise)}</span>
               <div class="flex flex-wrap justify-end gap-1.5">
                 <button type="button" class="btn btn-xs btn-ghost" onclick={() => handlePrintPdf(est)}>Download PDF</button>
-                <button type="button" class="btn btn-xs btn-ghost text-success" onclick={() => handleSendWhatsApp(est)}>WhatsApp</button>
+                {#if canShareFiles}
+                  <button type="button" class="btn btn-xs btn-ghost" onclick={() => handleSharePdf(est)}>Share PDF</button>
+                {/if}
+                <button type="button" class="btn btn-xs btn-ghost text-success" onclick={() => handleSendWhatsApp(est)}>Open WhatsApp</button>
                 <button type="button" class="btn btn-xs btn-ghost" onclick={() => openEditEstimate(est)}>Edit</button>
                 {#if est.status === 'draft' || est.status === 'sent'}
                   <button type="button" class="btn btn-xs btn-outline" onclick={() => handleStatus(est, 'approved')}>Approve</button>

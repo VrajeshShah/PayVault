@@ -82,7 +82,8 @@ function createMemoryD1(): MockD1 {
     '0005_catalog_and_estimates.sql',
     '0006_client_blocking.sql',
     '0007_simplify_clients_and_prospect_estimates.sql',
-    '0008_auth_and_catalog_cleanup.sql'
+    '0008_auth_and_catalog_cleanup.sql',
+    '0009_drop_catalog_description.sql'
   ]) {
     raw.exec(loadMigration(file));
     raw.prepare('INSERT INTO d1_migrations (name) VALUES (?)').run(file);
@@ -166,7 +167,7 @@ function makeEnv(db: D1Database): Bindings {
   return {
     DB: db,
     APP_ENV: 'test',
-    APP_VERSION: '0.5.0',
+    APP_VERSION: '0.6.0',
     DATABASE_LABEL: 'cloudflare-d1:payvault-db',
     ...TEST_AUTH_ENV
   } as unknown as Bindings;
@@ -225,10 +226,10 @@ describe('PayVault v0.2.0 Catalog, Business QR, Decoupled Estimates & Tagged Pay
     expect(depAgreements.status).toBe(200);
     expect(depAgreements.headers.get('Deprecation')).toBe('true');
 
-    // Create reusable catalog services without billingType.
+    // Create reusable catalog services without billingType or description.
     const svc1Res = await app.request(
       '/api/catalog',
-      jsonReq('POST', { name: 'GST Filing', description: 'GST compliance', defaultAmountPaise: 150000 }),
+      jsonReq('POST', { name: 'GST Filing', defaultAmountPaise: 150000 }),
       env
     );
     expect(svc1Res.status).toBe(201);
@@ -236,20 +237,21 @@ describe('PayVault v0.2.0 Catalog, Business QR, Decoupled Estimates & Tagged Pay
 
     expect((await app.request('/api/catalog', jsonReq('POST', { name: 'gst filing' }), env)).status).toBe(409);
     expect((await app.request('/api/catalog', jsonReq('POST', { name: 'Bad', billingType: 'monthly' }), env)).status).toBe(400);
+    expect((await app.request('/api/catalog', jsonReq('POST', { name: 'Bad', description: 'Nope' }), env)).status).toBe(400);
 
     const svc2 = (await (
       await app.request('/api/catalog', jsonReq('POST', { name: 'ITR Filing', defaultAmountPaise: 0 }), env)
     ).json()) as CatalogService;
-    expect((await app.request(`/api/catalog/${svc2.id}`, jsonReq('PUT', { name: 'ITR Filing', description: 'Annual return', defaultAmountPaise: 200000 }), env)).status).toBe(200);
+    expect((await app.request(`/api/catalog/${svc2.id}`, jsonReq('PUT', { name: 'ITR Filing', defaultAmountPaise: 200000 }), env)).status).toBe(200);
     expect((await app.request(`/api/catalog/${svc2.id}/status`, jsonReq('PATCH', { status: 'archived' }), env)).status).toBe(200);
     expect((await app.request(`/api/catalog/${svc2.id}/status`, jsonReq('PATCH', { status: 'active' }), env)).status).toBe(200);
 
-    // Prospect estimates NEVER create or touch the clients table!
+    // Prospect estimates NEVER create or touch the clients table, and normalize Indian phones!
     const estRes = await app.request(
       '/api/estimates',
       jsonReq('POST', {
         clientName: 'Walk-in Prospect',
-        clientPhone: '+91 9988776655',
+        clientPhone: '9988776655',
         title: 'Prospect Annual Package',
         billingTerm: '1_year',
         dueDate: pastDue,
@@ -644,8 +646,9 @@ describe('PayVault v0.2.0 Catalog, Business QR, Decoupled Estimates & Tagged Pay
       }
     } as unknown as D1Database;
 
-    // Apply migration 0008 and sign a stateless JWT session for the upgraded DB API check.
+    // Apply migrations 0008 and 0009 and sign a stateless JWT session for the upgraded DB API check.
     raw.exec(loadMigration('0008_auth_and_catalog_cleanup.sql'));
+    raw.exec(loadMigration('0009_drop_catalog_description.sql'));
     paymentCookies.set(upgradeDb, makeTestSessionCookie());
 
     const estRes = await app.request('/api/estimates/leg-e1', {}, makeEnv(upgradeDb));

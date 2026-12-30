@@ -11,7 +11,6 @@ import {
 
 const catalogInputSchema = z.strictObject({
   name: z.string(),
-  description: z.string().optional().default(''),
   defaultAmountPaise: z.number().int().min(0).max(999_999_999_999).optional().default(0)
 });
 

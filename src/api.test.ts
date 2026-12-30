@@ -63,7 +63,8 @@ function createMemoryD1(applyMigrations = true): MockD1 {
       '0005_catalog_and_estimates.sql',
       '0006_client_blocking.sql',
       '0007_simplify_clients_and_prospect_estimates.sql',
-      '0008_auth_and_catalog_cleanup.sql'
+      '0008_auth_and_catalog_cleanup.sql',
+      '0009_drop_catalog_description.sql'
     ]) {
       raw.exec(loadMigration(file));
       raw.prepare('INSERT INTO d1_migrations (name) VALUES (?)').run(file);
@@ -140,7 +141,7 @@ function makeEnv(db: MockD1): Bindings {
   return {
     DB: db,
     APP_ENV: 'test',
-    APP_VERSION: '0.5.0',
+    APP_VERSION: '0.6.0',
     DATABASE_LABEL: 'cloudflare-d1:payvault-db',
     ...TEST_AUTH_ENV,
     ASSETS: {
@@ -231,8 +232,8 @@ describe('PayVault Worker API (M1 + M2 parity)', () => {
     const info = (await infoRes.json()) as AppInfo;
     expect(info).toEqual({
       name: 'PayVault',
-      version: '0.5.0',
-      schemaVersion: 8,
+      version: '0.6.0',
+      schemaVersion: 9,
       databasePath: 'cloudflare-d1:payvault-db',
       theme: 'dark'
     });
@@ -359,6 +360,22 @@ describe('PayVault Worker API (M1 + M2 parity)', () => {
     expect(emptyPage.items).toEqual([]);
     expect(emptyPage.total).toBe(0);
 
+    const normRes = await app.request(
+      '/api/clients',
+      jsonReq('POST', { name: 'Norm Phone Co', phone: '09876543210' }),
+      env
+    );
+    expect(normRes.status).toBe(201);
+    expect(((await normRes.json()) as Client).phone).toBe('+91 9876543210');
+
+    const intlRes = await app.request(
+      '/api/clients',
+      jsonReq('POST', { name: 'Intl Phone Co', phone: '+44 7700 900077' }),
+      env
+    );
+    expect(intlRes.status).toBe(201);
+    expect(((await intlRes.json()) as Client).phone).toBe('+44 7700 900077');
+
     const archRes = await app.request(
       `/api/clients/${created.id}/status`,
       jsonReq('PATCH', { status: 'archived' }),
@@ -425,7 +442,7 @@ describe('PayVault Worker API (M1 + M2 parity)', () => {
     const maxPage = (await (await app.request('/api/clients?limit=500', {}, env)).json()) as ClientPage;
     expect(maxPage.limit).toBe(100);
     expect(maxPage.items.length).toBe(100);
-    expect(maxPage.total).toBe(107);
+    expect(maxPage.total).toBe(109);
     const names = maxPage.items.map((c) => c.name.toLowerCase());
     expect(names).toEqual([...names].sort());
 

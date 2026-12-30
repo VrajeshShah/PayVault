@@ -7,7 +7,6 @@ const catalog: CatalogService[] = [
   {
     id: 'cat-1',
     name: 'GST Filing',
-    description: 'Monthly filing',
     defaultAmountPaise: 150000,
     status: 'active',
     createdAt: '2026-01-01T00:00:00Z',
@@ -15,7 +14,7 @@ const catalog: CatalogService[] = [
   }
 ];
 
-describe('EstimateForm (v0.4.0)', () => {
+describe('EstimateForm (v0.6.0)', () => {
   afterEach(() => {
     cleanup();
   });
@@ -43,8 +42,12 @@ describe('EstimateForm (v0.4.0)', () => {
     expect(screen.getByText('Client name is required.')).toBeTruthy();
     expect(onSave).not.toHaveBeenCalled();
 
+    expect(screen.getByText('Default +91 if no country code.')).toBeTruthy();
+
     await fireEvent.input(nameInput, { target: { value: '  Rohan Mehta  ' } });
-    await fireEvent.input(phoneInput, { target: { value: '  +91 9820012345  ' } });
+    await fireEvent.input(phoneInput, { target: { value: '09820012345' } });
+    await fireEvent.blur(phoneInput);
+    expect(phoneInput.value).toBe('+91 9820012345');
     await fireEvent.input(screen.getByLabelText('Package title *'), { target: { value: 'Annual GST Quote' } });
     await fireEvent.input(screen.getByLabelText('Service 1 cost in INR'), { target: { value: '12000' } });
     await fireEvent.click(screen.getByRole('button', { name: 'Create estimate' }));

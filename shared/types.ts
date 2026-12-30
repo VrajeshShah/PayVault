@@ -143,7 +143,6 @@ export type CatalogServiceStatus = 'active' | 'archived';
 export interface CatalogService {
   id: string;
   name: string;
-  description: string;
   defaultAmountPaise: number;
   status: CatalogServiceStatus;
   createdAt: string;
@@ -152,7 +151,6 @@ export interface CatalogService {
 
 export interface CatalogServiceInput {
   name: string;
-  description?: string;
   defaultAmountPaise?: number;
 }
 

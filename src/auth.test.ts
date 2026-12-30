@@ -34,7 +34,8 @@ const ALL_MIGRATIONS = [
   '0005_catalog_and_estimates.sql',
   '0006_client_blocking.sql',
   '0007_simplify_clients_and_prospect_estimates.sql',
-  '0008_auth_and_catalog_cleanup.sql'
+  '0008_auth_and_catalog_cleanup.sql',
+  '0009_drop_catalog_description.sql'
 ];
 
 interface MockD1 extends D1Database {
@@ -106,7 +107,7 @@ function makeEnv(db: D1Database, overrides: Partial<Bindings> = {}): Bindings {
   return {
     DB: db,
     APP_ENV: 'production',
-    APP_VERSION: '0.5.0',
+    APP_VERSION: '0.6.0',
     DATABASE_LABEL: 'cloudflare-d1:payvault-db',
     GOOGLE_CLIENT_ID: 'client-123.apps.googleusercontent.com',
     GOOGLE_CLIENT_SECRET: 'secret-456',
@@ -356,7 +357,7 @@ describe('PayVault v0.5.0 Auth & Catalog Cleanup', () => {
       name: 'Owner Name',
       picture: 'https://lh3.googleusercontent.com/avatar.png'
     });
-    expect(await verifySessionJwt(rawToken, 'wrong-secret-must-be-at-least-32-bytes-long', new Set(['owner@example.com']))).toBeNull();
+    expect(await verifySessionJwt(rawToken, 'w'.repeat(40), new Set(['owner@example.com']))).toBeNull();
     const expiredJwt = await signSessionJwt(
       { email: 'owner@example.com', name: 'Owner Name', picture: '' },
       TEST_SESSION_SECRET,
@@ -564,7 +565,59 @@ describe('PayVault v0.5.0 Auth & Catalog Cleanup', () => {
     expect(tables).not.toContain('sessions');
   });
 
-  it('rejects billingType on POST and PUT /api/catalog with 400', async () => {
+  it('migrates populated 0001-0008 database to 0009 dropping description while preserving rows and estimate_items FKs', () => {
+    const db = createMemoryD1(ALL_MIGRATIONS.slice(0, 8));
+    db.raw
+      .prepare(
+        "INSERT INTO service_catalog (id, name, description, default_amount_paise, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
+      )
+      .run('cat-9', 'ITR Filing', 'Drop this description', 250000, 'active', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+    db.raw
+      .prepare(
+        "INSERT INTO estimates (id, estimate_number, client_id, prospect_name, prospect_phone, title, billing_term, custom_days, status, total_paise, due_date, notes, approved_at, created_at, updated_at) VALUES (?, ?, NULL, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)"
+      )
+      .run('est-9', 'EST-0009', 'Meera', '+91 9876543210', 'Annual', '1_year', 'draft', 250000, '', '', '', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+    db.raw
+      .prepare(
+        'INSERT INTO estimate_items (id, estimate_id, catalog_service_id, service_name, amount_paise, sort_order) VALUES (?, ?, ?, ?, ?, ?)'
+      )
+      .run('item-9', 'est-9', 'cat-9', 'ITR Filing', 250000, 0);
+
+    db.raw.exec('BEGIN;');
+    db.raw.exec(loadMigration('0009_drop_catalog_description.sql'));
+    db.raw.exec('COMMIT;');
+
+    expect(db.raw.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+
+    const catalogCols = (db.raw.prepare('PRAGMA table_info(service_catalog)').all() as Array<{ name: string }>).map(
+      (c) => c.name
+    );
+    expect(catalogCols).not.toContain('description');
+    expect(catalogCols).toEqual([
+      'id',
+      'name',
+      'default_amount_paise',
+      'status',
+      'created_at',
+      'updated_at'
+    ]);
+
+    const indexes = (db.raw.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'service_catalog'").all() as Array<{ name: string }>).map((i) => i.name);
+    expect(indexes).toContain('idx_service_catalog_name_nocase');
+    expect(indexes).toContain('idx_service_catalog_status');
+
+    const catRow = db.raw.prepare('SELECT id, name, default_amount_paise, status FROM service_catalog WHERE id = ?').get('cat-9');
+    expect(catRow).toEqual({
+      id: 'cat-9',
+      name: 'ITR Filing',
+      default_amount_paise: 250000,
+      status: 'active'
+    });
+    const itemRow = db.raw.prepare('SELECT catalog_service_id FROM estimate_items WHERE id = ?').get('item-9') as { catalog_service_id: string };
+    expect(itemRow.catalog_service_id).toBe('cat-9');
+  });
+
+  it('rejects billingType and description on POST and PUT /api/catalog with 400', async () => {
     const db = createMemoryD1();
     const env = makeEnv(db);
     const cookie = await seedAuthSession('owner@example.com');
@@ -580,7 +633,7 @@ describe('PayVault v0.5.0 Auth & Catalog Cleanup', () => {
     );
     expect(createBad.status).toBe(400);
 
-    const createOk = await app.request(
+    const createBadDesc = await app.request(
       '/api/catalog',
       {
         method: 'POST',
@@ -589,9 +642,21 @@ describe('PayVault v0.5.0 Auth & Catalog Cleanup', () => {
       },
       env
     );
+    expect(createBadDesc.status).toBe(400);
+
+    const createOk = await app.request(
+      '/api/catalog',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: cookie },
+        body: JSON.stringify({ name: 'GST' })
+      },
+      env
+    );
     expect(createOk.status).toBe(201);
     const created = (await createOk.json()) as Record<string, unknown>;
     expect(created).not.toHaveProperty('billingType');
+    expect(created).not.toHaveProperty('description');
 
     const updateBad = await app.request(
       `/api/catalog/${String(created.id)}`,
@@ -603,5 +668,16 @@ describe('PayVault v0.5.0 Auth & Catalog Cleanup', () => {
       env
     );
     expect(updateBad.status).toBe(400);
+
+    const updateBadDesc = await app.request(
+      `/api/catalog/${String(created.id)}`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Cookie: cookie },
+        body: JSON.stringify({ name: 'GST Updated', description: 'Should fail' })
+      },
+      env
+    );
+    expect(updateBadDesc.status).toBe(400);
   });
 });

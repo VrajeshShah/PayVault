@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { normalizeIndianPhone } from '../../../../shared/phone';
   import type { Client, ClientInput } from '../../lib/api';
 
   interface Props {
@@ -24,19 +25,24 @@
     phoneError = '';
   });
 
+  function handlePhoneBlur() {
+    phone = normalizeIndianPhone(phone);
+  }
+
   function validate(): boolean {
     nameError = '';
     phoneError = '';
     const trimmedName = name.trim();
-    const trimmedPhone = phone.trim();
+    const normalizedPhone = normalizeIndianPhone(phone);
+    phone = normalizedPhone;
     if (!trimmedName) {
       nameError = 'Client name is required.';
     } else if (trimmedName.length > 160) {
       nameError = 'Client name must be 160 characters or fewer.';
     }
-    if (!trimmedPhone) {
+    if (!normalizedPhone) {
       phoneError = 'Mobile number is required.';
-    } else if (trimmedPhone.length > 40) {
+    } else if (normalizedPhone.length > 40) {
       phoneError = 'Mobile number must be 40 characters or fewer.';
     }
     return !nameError && !phoneError;
@@ -47,7 +53,7 @@
     if (submitting || !validate()) return;
     await onSave({
       name: name.trim(),
-      phone: phone.trim()
+      phone: normalizeIndianPhone(phone)
     });
   }
 </script>
@@ -103,11 +109,13 @@
           type="tel"
           class="input input-sm mt-1 w-full border pv-divider bg-base-200 text-sm"
           bind:value={phone}
+          onblur={handlePhoneBlur}
           disabled={submitting}
           aria-required="true"
           aria-invalid={phoneError ? 'true' : undefined}
           placeholder="+91 9876543210"
         />
+        <p class="mt-1 text-xs pv-muted">Default +91 if no country code.</p>
         {#if phoneError}
           <p role="alert" class="mt-1 text-xs text-error">{phoneError}</p>
         {/if}

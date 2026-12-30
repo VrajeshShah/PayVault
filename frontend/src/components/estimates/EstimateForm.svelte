@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { normalizeIndianPhone } from '../../../../shared/phone';
   import SearchableSelect, { type SelectOption } from '../ui/SearchableSelect.svelte';
   import type { CatalogService, Estimate, EstimateInput, PeriodType } from '../../lib/api';
   import { formatINR, paiseToInputString, parseRupeesToPaise, PERIOD_TYPE_LABELS, todayISO } from '../../lib/format';
@@ -102,12 +103,17 @@
     items = items.filter((i) => i.key !== key);
   }
 
+  function handlePhoneBlur() {
+    clientPhone = normalizeIndianPhone(clientPhone);
+  }
+
   async function handleSubmit(event: SubmitEvent) {
     event.preventDefault();
     validationError = '';
     if (submitting) return;
     const cleanName = clientName.trim();
-    const cleanPhone = clientPhone.trim();
+    const cleanPhone = normalizeIndianPhone(clientPhone);
+    clientPhone = cleanPhone;
     if (!cleanName) {
       validationError = 'Client name is required.';
       return;
@@ -207,8 +213,10 @@
             class="input input-sm mt-1 w-full border pv-divider bg-base-200"
             placeholder="+91 9876543210"
             bind:value={clientPhone}
+            onblur={handlePhoneBlur}
             disabled={submitting}
           />
+          <p class="mt-1 text-xs pv-muted">Default +91 if no country code.</p>
         </div>
       </div>
 
