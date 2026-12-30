@@ -83,6 +83,7 @@ mutation:
     on_timeout: fail
 dast:
     startup_timeout_seconds: 60
+    scanner_timeout_seconds: 600
     zap_rules: "/opt/rtam/zap-rules.conf"
     health_url: "http://app:8787/api/health"                                                                                                                                                                                   
     dockerfile: "Dockerfile.dast"
