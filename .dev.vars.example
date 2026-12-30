@@ -13,3 +13,5 @@ SESSION_SECRET=
 ALLOWED_EMAILS=you@example.com
 # Optional canonical origin for OAuth redirect URI (e.g. https://payvault.example.workers.dev)
 # APP_URL=
+# Local-only auth bypass (active ONLY when APP_ENV=development AND host is localhost/127.0.0.1)
+# DEV_AUTH_BYPASS=true

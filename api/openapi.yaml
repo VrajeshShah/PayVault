@@ -1773,10 +1773,29 @@ components:
           type: string
         amountPaise:
           type: integer
+    ObligationItemInput:
+      type: object
+      additionalProperties: false
+      required: [serviceName, amountPaise]
+      properties:
+        catalogServiceId:
+          type: string
+          maxLength: 128
+          pattern: "^[^\\x00-\\x1f\\x7f]*$"
+          nullable: true
+        serviceName:
+          type: string
+          minLength: 1
+          maxLength: 160
+          pattern: "^[^\\x00-\\x1f\\x7f]*[^\\s\\x00-\\x1f\\x7f][^\\x00-\\x1f\\x7f]*$"
+        amountPaise:
+          type: integer
+          minimum: 1
+          maximum: 999999999999
     ObligationInput:
       type: object
       additionalProperties: false
-      required: [clientId, title, amountPaise, dueDate]
+      required: [clientId, title, dueDate, items]
       properties:
         clientId:
           type: string
@@ -1817,6 +1836,12 @@ components:
           type: string
           maxLength: 2000
           default: ''
+        items:
+          type: array
+          minItems: 1
+          maxItems: 25
+          items:
+            $ref: '#/components/schemas/ObligationItemInput'
     Obligation:
       type: object
       required: [id, clientId, clientName, clientPhone, serviceId, serviceName, agreementId, estimateId, estimateNumber, title, amountPaise, paidPaise, outstandingPaise, originalDueDate, dueDate, overdueDays, status, notes, extensionCount, periodTags, breakdown, createdAt, updatedAt]

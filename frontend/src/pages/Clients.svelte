@@ -5,11 +5,13 @@
     createClient,
     createObligation,
     getBusinessProfile,
+    listCatalogServices,
     listClients,
     listObligations,
     recordPayment,
     unblockClient,
     type BusinessProfile,
+    type CatalogService,
     type Client,
     type ClientInput,
     type ClientStatusFilter,
@@ -21,7 +23,7 @@
   import ClientDetail from '../components/clients/ClientDetail.svelte';
   import ClientForm from '../components/clients/ClientForm.svelte';
   import UnblockClientModal from '../components/clients/UnblockClientModal.svelte';
-  import AddClientPaymentModal, { type AddClientPaymentPayload } from '../components/clients/AddClientPaymentModal.svelte';
+  import AddPaymentModal, { type AddPaymentPayload } from '../components/payments/AddPaymentModal.svelte';
   import RecordPaymentModal from '../components/payments/RecordPaymentModal.svelte';
   import PaymentReminderModal from '../components/payments/PaymentReminderModal.svelte';
 
@@ -55,6 +57,7 @@
   let modalError = $state('');
 
   let paymentClient = $state<Client | null>(null);
+  let catalogServices = $state<CatalogService[]>([]);
   let blockTarget = $state<Client | null>(null);
   let blockReason = $state('');
   let unblockTarget = $state<{ client: Client; openObligations: Obligation[]; expectedOpenCount: number } | null>(null);
@@ -220,7 +223,21 @@
     }
   }
 
-  async function handleAddPaymentSubmit(payload: AddClientPaymentPayload) {
+  async function openAddPaymentAction(client: Client) {
+    modalError = '';
+    errorMessage = '';
+    actionBusyClientId = client.id;
+    try {
+      catalogServices = await listCatalogServices('active');
+      paymentClient = client;
+    } catch (err) {
+      errorMessage = formatError(err, 'Unable to load active catalog services.');
+    } finally {
+      actionBusyClientId = null;
+    }
+  }
+
+  async function handleAddPaymentSubmit(payload: AddPaymentPayload) {
     if (!paymentClient) return;
     const target = paymentClient;
     modalSubmitting = true;
@@ -410,47 +427,44 @@
           {/if}
         </div>
       {:else}
-        {#snippet clientActions(client: Client, fixedDesktop = false)}
+        {#snippet clientActions(client: Client, layout: 'desktop' | 'mobile')}
           {#if (client.pendingObligationsCount ?? 0) > 0}
             <button
               type="button"
-              class="btn btn-xs h-7 min-h-0 justify-center whitespace-nowrap rounded-md border border-success/35 bg-success/10 px-2.5 text-xs font-medium text-success hover:bg-success/20 {fixedDesktop ? 'w-20 px-0' : ''}"
-              disabled={actionBusyClientId === client.id}
-              onclick={() => openRemindAction(client)}
-            >
-              Remind
-            </button>
-            <button
-              type="button"
-              class="btn btn-xs h-7 min-h-0 justify-center whitespace-nowrap rounded-md border border-primary/40 bg-primary/10 px-2.5 text-xs font-medium text-primary hover:bg-primary/20 {fixedDesktop ? 'w-24 px-0' : ''}"
+              class="btn btn-xs h-8 min-h-0 justify-center whitespace-nowrap rounded-md border border-primary/40 bg-primary/10 px-2.5 text-xs font-medium text-primary hover:bg-primary/20 {layout === 'desktop' ? 'w-24 px-0' : 'w-full'}"
               disabled={actionBusyClientId === client.id}
               onclick={() => openMarkPaidAction(client)}
             >
               Mark paid
             </button>
-          {:else if fixedDesktop}
-            <span class="inline-block w-20" aria-hidden="true"></span>
+            <button
+              type="button"
+              class="btn btn-xs h-8 min-h-0 justify-center whitespace-nowrap rounded-md border border-success/35 bg-success/10 px-2.5 text-xs font-medium text-success hover:bg-success/20 {layout === 'desktop' ? 'w-20 px-0' : 'w-full'}"
+              disabled={actionBusyClientId === client.id}
+              onclick={() => openRemindAction(client)}
+            >
+              Remind
+            </button>
+          {:else if layout === 'desktop'}
             <span class="inline-block w-24" aria-hidden="true"></span>
+            <span class="inline-block w-20" aria-hidden="true"></span>
           {/if}
           {#if client.status === 'active'}
             <button
               type="button"
-              class="btn btn-xs h-7 min-h-0 justify-center whitespace-nowrap rounded-md border pv-divider bg-base-200 px-2.5 text-xs font-medium text-base-content hover:bg-base-300 {fixedDesktop ? 'w-28 px-0' : ''}"
+              class="btn btn-xs h-8 min-h-0 justify-center whitespace-nowrap rounded-md border pv-divider bg-base-200 px-2.5 text-xs font-medium text-base-content hover:bg-base-300 {layout === 'desktop' ? 'w-28 px-0' : (client.pendingObligationsCount ?? 0) === 0 && !client.isBlocked ? 'col-span-2 w-full' : 'w-full'}"
               disabled={actionBusyClientId === client.id}
-              onclick={() => {
-                modalError = '';
-                paymentClient = client;
-              }}
+              onclick={() => openAddPaymentAction(client)}
             >
               Add payment
             </button>
-          {:else if fixedDesktop}
+          {:else if layout === 'desktop'}
             <span class="inline-block w-28" aria-hidden="true"></span>
           {/if}
           {#if client.isBlocked}
             <button
               type="button"
-              class="btn btn-xs btn-error h-7 min-h-0 justify-center whitespace-nowrap rounded-md border border-error px-2.5 text-xs font-medium {fixedDesktop ? 'w-20 px-0' : ''}"
+              class="btn btn-xs btn-error h-8 min-h-0 justify-center whitespace-nowrap rounded-md border border-error px-2.5 text-xs font-medium {layout === 'desktop' ? 'w-20 px-0' : 'w-full'}"
               disabled={actionBusyClientId === client.id}
               onclick={() => openUnblockAction(client)}
             >
@@ -459,7 +473,7 @@
           {:else if client.status === 'active' && (client.pendingObligationsCount ?? 0) > 0}
             <button
               type="button"
-              class="btn btn-xs h-7 min-h-0 justify-center whitespace-nowrap rounded-md border border-error/40 bg-error/10 px-2.5 text-xs font-medium text-error hover:bg-error/20 {fixedDesktop ? 'w-20 px-0' : ''}"
+              class="btn btn-xs h-8 min-h-0 justify-center whitespace-nowrap rounded-md border border-error/40 bg-error/10 px-2.5 text-xs font-medium text-error hover:bg-error/20 {layout === 'desktop' ? 'w-20 px-0' : 'w-full'}"
               disabled={actionBusyClientId === client.id}
               onclick={() => {
                 modalError = '';
@@ -469,7 +483,7 @@
             >
               Block
             </button>
-          {:else if fixedDesktop}
+          {:else if layout === 'desktop'}
             <span class="inline-block w-20" aria-hidden="true"></span>
           {/if}
         {/snippet}
@@ -522,7 +536,7 @@
                   </td>
                   <td class="px-5 py-3">
                     <div class="flex flex-nowrap items-center justify-end gap-1.5">
-                      {@render clientActions(client, true)}
+                      {@render clientActions(client, 'desktop')}
                     </div>
                   </td>
                 </tr>
@@ -570,8 +584,8 @@
                 </p>
               {/if}
 
-              <div class="flex flex-wrap gap-1.5">
-                {@render clientActions(client)}
+              <div class="grid grid-cols-2 gap-2">
+                {@render clientActions(client, 'mobile')}
               </div>
             </div>
           {/each}
@@ -613,8 +627,9 @@
   {/if}
 
   {#if paymentClient}
-    <AddClientPaymentModal
-      client={paymentClient}
+    <AddPaymentModal
+      lockedClient={paymentClient}
+      {catalogServices}
       submitting={modalSubmitting}
       serverError={modalError}
       onSave={handleAddPaymentSubmit}

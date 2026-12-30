@@ -5,8 +5,10 @@ import {
   buildCookie,
   buildGoogleAuthUrl,
   constantTimeEqual,
+  DEV_BYPASS_USER,
   exchangeGoogleCode,
   isAuthConfigured,
+  isDevAuthBypassEnabled,
   isSecureCookieRequest,
   OAUTH_COOKIE_MAX_AGE,
   OAUTH_COOKIE_NAME,
@@ -142,6 +144,9 @@ authRoutes.get('/callback', async (c) => {
 });
 
 authRoutes.get('/me', async (c) => {
+  if (isDevAuthBypassEnabled(c.env, c.req.url)) {
+    return c.json({ authenticated: true, configured: true, user: DEV_BYPASS_USER });
+  }
   const configured = isAuthConfigured(c.env);
   if (!configured) {
     return c.json({ authenticated: false, configured: false, user: null });

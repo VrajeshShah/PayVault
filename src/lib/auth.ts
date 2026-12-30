@@ -93,6 +93,27 @@ interface SessionJwtPayload {
   exp?: unknown;
 }
 
+export const DEV_BYPASS_USER: AuthUser = {
+  email: 'dev@localhost',
+  name: 'Local Developer',
+  picture: ''
+};
+
+export function isDevAuthBypassEnabled(
+  env: Pick<Bindings, 'DEV_AUTH_BYPASS' | 'APP_ENV'>,
+  reqUrl: string
+): boolean {
+  if (env.DEV_AUTH_BYPASS !== 'true' || env.APP_ENV !== 'development') {
+    return false;
+  }
+  try {
+    const { hostname } = new URL(reqUrl);
+    return hostname === 'localhost' || hostname === '127.0.0.1';
+  } catch {
+    return false;
+  }
+}
+
 export function isAuthConfigured(
   env: Pick<Bindings, 'GOOGLE_CLIENT_ID' | 'GOOGLE_CLIENT_SECRET' | 'SESSION_SECRET' | 'ALLOWED_EMAILS'>
 ): boolean {

@@ -5,6 +5,7 @@ import type {
   ObligationBreakdownItem,
   ObligationFilter,
   ObligationInput,
+  ObligationItemInput,
   ObligationPage,
   ObligationStatus,
   OverviewSummary,
@@ -16,7 +17,7 @@ import type {
 } from '../../shared/types';
 import { addDaysISO, DEFAULT_DUE_SOON_DAYS, diffDaysISO, parseISODate, todayISODate } from '../lib/dates';
 import { generateHexId, normalizePagination, utcNowRFC3339 } from '../lib/db';
-import { assertClientAndService, validatePositivePaise } from '../lib/money';
+import { assertClientAndService, MAX_AMOUNT_PAISE, validatePositivePaise } from '../lib/money';
 import { assertNoControlChars, MAX_NAME_LEN, MAX_TEXT_LEN, requireTrimmedId, validateMaxRunes } from '../lib/validation';
 import { AppError } from '../middleware/errors';
 
@@ -46,7 +47,13 @@ interface ObligationRow {
   updated_at: string;
 }
 
-interface BreakdownRow {
+interface DirectBreakdownRow {
+  obligation_id: string;
+  service_name: string;
+  amount_paise: number;
+}
+
+interface LegacyBreakdownRow {
   estimate_id: string;
   service_name: string;
   amount_paise: number;
@@ -142,7 +149,10 @@ const OBLIGATIONS_BY_CLIENT_QUERY: Record<ObligationFilter, { count: string; sel
 
 const OBLIGATION_BY_ID_SELECT = `${OBLIGATION_BASE_SELECT}WHERE o.id = ?`;
 
-const BREAKDOWN_BATCH_SELECT =
+const DIRECT_BREAKDOWN_BATCH_SELECT =
+  'SELECT obligation_id, service_name, amount_paise FROM payment_obligation_items WHERE obligation_id IN (SELECT value FROM json_each(?)) ORDER BY sort_order ASC, id';
+
+const LEGACY_BREAKDOWN_BATCH_SELECT =
   'SELECT estimate_id, service_name, amount_paise FROM estimate_items WHERE estimate_id IN (SELECT value FROM json_each(?)) ORDER BY sort_order ASC, id';
 
 const OBLIGATIONS_FOR_PAYMENT_SELECT =
@@ -280,38 +290,66 @@ function resolveFilterParams(filter: ObligationFilter, asOfDate: string): string
   return [];
 }
 
+function pushBreakdownEntry(
+  map: Map<string, ObligationBreakdownItem[]>,
+  key: string,
+  entry: ObligationBreakdownItem
+): void {
+  const existing = map.get(key);
+  if (existing) {
+    existing.push(entry);
+  } else {
+    map.set(key, [entry]);
+  }
+}
+
 async function loadBreakdownsForRows(
   db: D1Database,
   rows: ObligationRow[]
 ): Promise<Map<string, ObligationBreakdownItem[]>> {
-  const map = new Map<string, ObligationBreakdownItem[]>();
-  const estimateIds = [
-    ...new Set(
-      rows
-        .filter((r) => Boolean(r.estimate_id) && Boolean(r.estimate_number))
-        .map((r) => r.estimate_id as string)
-    )
-  ];
-  if (estimateIds.length === 0) {
-    return map;
+  const byObligation = new Map<string, ObligationBreakdownItem[]>();
+  if (rows.length === 0) {
+    return byObligation;
   }
-  const { results } = await db
-    .prepare(BREAKDOWN_BATCH_SELECT)
-    .bind(JSON.stringify(estimateIds))
-    .all<BreakdownRow>();
-  for (const item of results) {
-    const entry: ObligationBreakdownItem = {
+
+  const obligationIds = rows.map((r) => r.id);
+  const { results: directRows } = await db
+    .prepare(DIRECT_BREAKDOWN_BATCH_SELECT)
+    .bind(JSON.stringify(obligationIds))
+    .all<DirectBreakdownRow>();
+  for (const item of directRows) {
+    pushBreakdownEntry(byObligation, item.obligation_id, {
       serviceName: item.service_name,
       amountPaise: Number(item.amount_paise)
-    };
-    const existing = map.get(item.estimate_id);
-    if (existing) {
-      existing.push(entry);
-    } else {
-      map.set(item.estimate_id, [entry]);
+    });
+  }
+
+  const fallbackRows = rows.filter(
+    (r) => !byObligation.has(r.id) && Boolean(r.estimate_id) && Boolean(r.estimate_number)
+  );
+  const estimateIds = [...new Set(fallbackRows.map((r) => r.estimate_id as string))];
+  if (estimateIds.length === 0) {
+    return byObligation;
+  }
+
+  const byEstimate = new Map<string, ObligationBreakdownItem[]>();
+  const { results: legacyRows } = await db
+    .prepare(LEGACY_BREAKDOWN_BATCH_SELECT)
+    .bind(JSON.stringify(estimateIds))
+    .all<LegacyBreakdownRow>();
+  for (const item of legacyRows) {
+    pushBreakdownEntry(byEstimate, item.estimate_id, {
+      serviceName: item.service_name,
+      amountPaise: Number(item.amount_paise)
+    });
+  }
+  for (const row of fallbackRows) {
+    const legacy = byEstimate.get(row.estimate_id as string);
+    if (legacy && legacy.length > 0) {
+      byObligation.set(row.id, legacy);
     }
   }
-  return map;
+  return byObligation;
 }
 
 export async function getObligationById(db: D1Database, id: string, asOfDate = todayISODate()): Promise<Obligation> {
@@ -320,72 +358,146 @@ export async function getObligationById(db: D1Database, id: string, asOfDate = t
     throw new AppError(404, 'NOT_FOUND', 'obligation not found');
   }
   const breakdowns = await loadBreakdownsForRows(db, [row]);
-  return mapObligationRow(
-    row,
-    asOfDate,
-    row.estimate_id && row.estimate_number ? (breakdowns.get(row.estimate_id) ?? []) : []
-  );
+  return mapObligationRow(row, asOfDate, breakdowns.get(row.id) ?? []);
 }
 
-async function insertObligationWithEstimate(
+interface CleanObligationItem {
+  catalogServiceId: string | null;
+  serviceName: string;
+  amountPaise: number;
+  sortOrder: number;
+}
+
+function validateObligationItems(rawItems: ObligationItemInput[]): {
+  items: CleanObligationItem[];
+  totalPaise: number;
+} {
+  if (!Array.isArray(rawItems) || rawItems.length === 0) {
+    throw new AppError(400, 'INVALID_INPUT', 'invalid input: at least one service item is required');
+  }
+  if (rawItems.length > 25) {
+    throw new AppError(400, 'INVALID_INPUT', 'invalid input: maximum 25 service items allowed per payment');
+  }
+  let totalPaise = 0;
+  const items = rawItems.map((raw, idx) => {
+    const rawCatalogId = raw.catalogServiceId?.trim() ?? '';
+    const catalogServiceId = rawCatalogId === '' ? null : requireTrimmedId(rawCatalogId, 'catalog service id');
+    assertNoControlChars('service name', raw.serviceName);
+    const serviceName = validateMaxRunes('service name', raw.serviceName.trim(), MAX_NAME_LEN);
+    if (!serviceName) {
+      throw new AppError(400, 'INVALID_INPUT', 'invalid input: service name is required on every item');
+    }
+    const amountPaise = validatePositivePaise(raw.amountPaise, 'item amountPaise');
+    totalPaise += amountPaise;
+    if (totalPaise > MAX_AMOUNT_PAISE) {
+      throw new AppError(400, 'INVALID_INPUT', 'invalid input: payment total exceeds maximum allowed amount');
+    }
+    return { catalogServiceId, serviceName, amountPaise, sortOrder: idx };
+  });
+  return { items, totalPaise };
+}
+
+function resolveObligationAmount(provided: number | undefined, itemsTotal: number): number {
+  if (provided === undefined) {
+    return itemsTotal;
+  }
+  const cleanProvided = validatePositivePaise(provided, 'amountPaise');
+  if (cleanProvided !== itemsTotal) {
+    throw new AppError(400, 'VALIDATION_ERROR', 'amountPaise must equal the sum of service items');
+  }
+  return itemsTotal;
+}
+
+async function assertCatalogRefsExist(db: D1Database, catalogIds: string[]): Promise<void> {
+  const uniqueIds = [...new Set(catalogIds)];
+  if (uniqueIds.length === 0) {
+    return;
+  }
+  const { results } = await db
+    .prepare('SELECT id FROM service_catalog WHERE id IN (SELECT value FROM json_each(?))')
+    .bind(JSON.stringify(uniqueIds))
+    .all<{ id: string }>();
+  if (results.length !== uniqueIds.length) {
+    throw new AppError(404, 'NOT_FOUND', 'referenced catalog service not found');
+  }
+}
+
+async function assertEstimateMatchesClient(db: D1Database, estimateId: string, clientId: string): Promise<void> {
+  const est = await db
+    .prepare('SELECT id, client_id FROM estimates WHERE id = ?')
+    .bind(estimateId)
+    .first<{ id: string; client_id: string }>();
+  if (!est) {
+    throw new AppError(404, 'NOT_FOUND', 'estimate not found');
+  }
+  if (est.client_id !== clientId) {
+    throw new AppError(409, 'CONFLICT', 'estimate belongs to a different client');
+  }
+}
+
+function buildObligationInsertStatements(
   db: D1Database,
   params: {
     id: string;
     clientId: string;
     serviceId: string | null;
-    estimateId: string;
+    estimateId: string | null;
     title: string;
     amountPaise: number;
     dueDate: string;
     notes: string;
     tagsJson: string;
     now: string;
+    items: CleanObligationItem[];
   }
-): Promise<void> {
-  const est = await db
-    .prepare('SELECT id, client_id FROM estimates WHERE id = ?')
-    .bind(params.estimateId)
-    .first<{ id: string; client_id: string }>();
-  if (!est) {
-    throw new AppError(404, 'NOT_FOUND', 'estimate not found');
-  }
-  if (est.client_id !== params.clientId) {
-    throw new AppError(409, 'CONFLICT', 'estimate belongs to a different client');
-  }
-  // Atomic ownership-guarded insert avoids TOCTOU race with concurrent updateEstimate.
-  let res: D1Result;
-  try {
-    res = await db
+): D1PreparedStatement[] {
+  const head = params.estimateId
+    ? db
+        .prepare(
+          "INSERT INTO payment_obligations (id, client_id, service_id, agreement_id, estimate_id, title, amount_paise, original_due_date, due_date, status, notes, period_tags, created_at, updated_at) SELECT ?, ?, ?, NULL, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM estimates WHERE id = ? AND client_id = ?)"
+        )
+        .bind(
+          params.id,
+          params.clientId,
+          params.serviceId,
+          params.estimateId,
+          params.title,
+          params.amountPaise,
+          params.dueDate,
+          params.dueDate,
+          params.notes,
+          params.tagsJson,
+          params.now,
+          params.now,
+          params.estimateId,
+          params.clientId
+        )
+    : db
+        .prepare(
+          "INSERT INTO payment_obligations (id, client_id, service_id, agreement_id, estimate_id, title, amount_paise, original_due_date, due_date, status, notes, period_tags, created_at, updated_at) VALUES (?, ?, ?, NULL, NULL, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)"
+        )
+        .bind(
+          params.id,
+          params.clientId,
+          params.serviceId,
+          params.title,
+          params.amountPaise,
+          params.dueDate,
+          params.dueDate,
+          params.notes,
+          params.tagsJson,
+          params.now,
+          params.now
+        );
+
+  const itemStmts = params.items.map((item) =>
+    db
       .prepare(
-        "INSERT INTO payment_obligations (id, client_id, service_id, agreement_id, estimate_id, title, amount_paise, original_due_date, due_date, status, notes, period_tags, created_at, updated_at) SELECT ?, ?, ?, NULL, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM estimates WHERE id = ? AND client_id = ?)"
+        'INSERT INTO payment_obligation_items (id, obligation_id, catalog_service_id, service_name, amount_paise, sort_order) VALUES (?, ?, ?, ?, ?, ?)'
       )
-      .bind(
-        params.id,
-        params.clientId,
-        params.serviceId,
-        params.estimateId,
-        params.title,
-        params.amountPaise,
-        params.dueDate,
-        params.dueDate,
-        params.notes,
-        params.tagsJson,
-        params.now,
-        params.now,
-        params.estimateId,
-        params.clientId
-      )
-      .run();
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : '';
-    if (msg.includes('estimate does not belong to client')) {
-      throw new AppError(409, 'CONFLICT', 'estimate belongs to a different client');
-    }
-    throw err;
-  }
-  if (Number(res.meta?.changes ?? 0) === 0) {
-    throw new AppError(409, 'CONFLICT', 'estimate belongs to a different client');
-  }
+      .bind(generateHexId(), params.id, item.catalogServiceId, item.serviceName, item.amountPaise, item.sortOrder)
+  );
+  return [head, ...itemStmts];
 }
 
 export async function createObligation(db: D1Database, input: ObligationInput): Promise<Obligation> {
@@ -398,37 +510,53 @@ export async function createObligation(db: D1Database, input: ObligationInput): 
   if (!title) {
     throw new AppError(400, 'INVALID_INPUT', 'invalid input: obligation title is required');
   }
-  const amountPaise = validatePositivePaise(input.amountPaise, 'amountPaise');
+  const { items, totalPaise } = validateObligationItems(input.items);
+  const amountPaise = resolveObligationAmount(input.amountPaise, totalPaise);
   const dueDate = input.dueDate.trim();
   parseISODate(dueDate, 'dueDate');
   const periodTags = validatePeriodTags(input.periodTags);
   const notes = validateMaxRunes('notes', (input.notes ?? '').trim(), MAX_TEXT_LEN);
 
-  await assertClientAndService(db, clientId, serviceId);
+  const catalogIds = items.map((item) => item.catalogServiceId).filter((v): v is string => v !== null);
+  const checks: Promise<unknown>[] = [
+    assertClientAndService(db, clientId, serviceId),
+    assertCatalogRefsExist(db, catalogIds)
+  ];
+  if (estimateId) {
+    checks.push(assertEstimateMatchesClient(db, estimateId, clientId));
+  }
+  await Promise.all(checks);
+
   const id = generateHexId();
   const now = utcNowRFC3339();
-  const tagsJson = JSON.stringify(periodTags);
+  const statements = buildObligationInsertStatements(db, {
+    id,
+    clientId,
+    serviceId,
+    estimateId,
+    title,
+    amountPaise,
+    dueDate,
+    notes,
+    tagsJson: JSON.stringify(periodTags),
+    now,
+    items
+  });
 
-  if (estimateId) {
-    await insertObligationWithEstimate(db, {
-      id,
-      clientId,
-      serviceId,
-      estimateId,
-      title,
-      amountPaise,
-      dueDate,
-      notes,
-      tagsJson,
-      now
-    });
-  } else {
-    await db
-      .prepare(
-        "INSERT INTO payment_obligations (id, client_id, service_id, agreement_id, estimate_id, title, amount_paise, original_due_date, due_date, status, notes, period_tags, created_at, updated_at) VALUES (?, ?, ?, NULL, NULL, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)"
-      )
-      .bind(id, clientId, serviceId, title, amountPaise, dueDate, dueDate, notes, tagsJson, now, now)
-      .run();
+  try {
+    const results = await db.batch(statements);
+    if (estimateId && Number(results[0]?.meta?.changes ?? 0) === 0) {
+      throw new AppError(409, 'CONFLICT', 'estimate belongs to a different client');
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    if (
+      estimateId &&
+      (msg.includes('estimate does not belong to client') || msg.includes('FOREIGN KEY constraint failed'))
+    ) {
+      throw new AppError(409, 'CONFLICT', 'estimate belongs to a different client');
+    }
+    throw err;
   }
 
   return getObligationById(db, id);
@@ -461,13 +589,7 @@ export async function listObligations(
   const { results } = await db.prepare(spec.select).bind(...params, limit, offset).all<ObligationRow>();
   const breakdowns = await loadBreakdownsForRows(db, results);
   return {
-    items: results.map((r) =>
-      mapObligationRow(
-        r,
-        asOfDate,
-        r.estimate_id && r.estimate_number ? (breakdowns.get(r.estimate_id) ?? []) : []
-      )
-    ),
+    items: results.map((r) => mapObligationRow(r, asOfDate, breakdowns.get(r.id) ?? [])),
     total,
     limit,
     offset
@@ -705,7 +827,7 @@ export async function extendObligation(
         updated_at: now
       },
       todayISODate(),
-      row.estimate_id ? (breakdowns.get(row.estimate_id) ?? []) : []
+      breakdowns.get(row.id) ?? []
     ),
     extension: {
       id: extId,

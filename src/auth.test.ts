@@ -7,6 +7,8 @@ import type { Bindings } from './env';
 import { app } from './index';
 import {
   constantTimeEqual,
+  DEV_BYPASS_USER,
+  isDevAuthBypassEnabled,
   isSecureCookieRequest,
   parseCookieHeader,
   resolveAppOrigin,
@@ -35,7 +37,8 @@ const ALL_MIGRATIONS = [
   '0006_client_blocking.sql',
   '0007_simplify_clients_and_prospect_estimates.sql',
   '0008_auth_and_catalog_cleanup.sql',
-  '0009_drop_catalog_description.sql'
+  '0009_drop_catalog_description.sql',
+  '0010_payment_obligation_items.sql'
 ];
 
 interface MockD1 extends D1Database {
@@ -290,6 +293,58 @@ describe('PayVault v0.5.0 Auth & Catalog Cleanup', () => {
     const badStart = await app.request('/api/auth/google', {}, badUrlEnv);
     expect(badStart.status).toBe(302);
     expect(badStart.headers.get('Location')).toBe('/?auth_error=not_configured');
+  });
+
+  it('bypasses auth ONLY when DEV_AUTH_BYPASS=true, APP_ENV=development, and host is localhost', async () => {
+    const db = createMemoryD1();
+    const bypassEnv = makeEnv(db, {
+      APP_ENV: 'development',
+      DEV_AUTH_BYPASS: 'true',
+      GOOGLE_CLIENT_ID: '',
+      GOOGLE_CLIENT_SECRET: '',
+      SESSION_SECRET: '',
+      ALLOWED_EMAILS: ''
+    });
+
+    expect(isDevAuthBypassEnabled(bypassEnv, 'http://localhost:8787/api/clients')).toBe(true);
+    expect(isDevAuthBypassEnabled(bypassEnv, 'http://127.0.0.1:8787/api/clients')).toBe(true);
+
+    const meRes = await app.request('http://localhost:8787/api/auth/me', {}, bypassEnv);
+    expect(meRes.status).toBe(200);
+    expect((await meRes.json()) as AuthSessionResponse).toEqual({
+      authenticated: true,
+      configured: true,
+      user: DEV_BYPASS_USER
+    });
+    expect((await app.request('http://localhost:8787/api/clients', {}, bypassEnv)).status).toBe(200);
+
+    const blockedUrls = [
+      'https://payvault.vrajeshshah.workers.dev/api/clients',
+      'http://localhost.evil.com/api/clients',
+      'http://evil.com/api/clients?host=localhost',
+      'invalid-url'
+    ];
+    for (const url of blockedUrls) {
+      expect(isDevAuthBypassEnabled(bypassEnv, url), url).toBe(false);
+    }
+    expect((await app.request('https://payvault.vrajeshshah.workers.dev/api/clients', {}, bypassEnv)).status).toBe(401);
+    expect((await app.request('http://localhost.evil.com/api/clients', {}, bypassEnv)).status).toBe(401);
+
+    const blockedEnvs: Partial<Bindings>[] = [
+      { APP_ENV: 'production', DEV_AUTH_BYPASS: 'true' },
+      { APP_ENV: 'staging', DEV_AUTH_BYPASS: 'true' },
+      { APP_ENV: '', DEV_AUTH_BYPASS: 'true' },
+      { APP_ENV: 'development', DEV_AUTH_BYPASS: 'TRUE' },
+      { APP_ENV: 'development', DEV_AUTH_BYPASS: '1' },
+      { APP_ENV: 'development', DEV_AUTH_BYPASS: 'false' },
+      { APP_ENV: 'development', DEV_AUTH_BYPASS: undefined }
+    ];
+    for (const overrides of blockedEnvs) {
+      const env = makeEnv(db, { ...overrides, GOOGLE_CLIENT_ID: '' });
+      expect((await app.request('http://localhost:8787/api/clients', {}, env)).status).toBe(401);
+      const me = (await (await app.request('http://localhost:8787/api/auth/me', {}, env)).json()) as AuthSessionResponse;
+      expect(me.authenticated).toBe(false);
+    }
   });
 
   it('completes OAuth Authorization Code + PKCE flow and issues a stateless HS256 JWT cookie without touching D1', async () => {

@@ -80,7 +80,8 @@ function createMemoryD1(): TestD1 {
     '0006_client_blocking.sql',
     '0007_simplify_clients_and_prospect_estimates.sql',
     '0008_auth_and_catalog_cleanup.sql',
-    '0009_drop_catalog_description.sql'
+    '0009_drop_catalog_description.sql',
+    '0010_payment_obligation_items.sql'
   ]) {
     raw.exec(loadMigration(file));
     raw.prepare('INSERT INTO d1_migrations (name) VALUES (?)').run(file);
@@ -198,7 +199,13 @@ async function createTestObligation(
 ): Promise<Obligation> {
   const res = await app.request(
     '/api/payments/obligations',
-    jsonReq('POST', { clientId, title, amountPaise, dueDate }),
+    jsonReq('POST', {
+      clientId,
+      title,
+      amountPaise,
+      dueDate,
+      items: [{ serviceName: title, amountPaise }]
+    }),
     env
   );
   expect(res.status).toBe(201);

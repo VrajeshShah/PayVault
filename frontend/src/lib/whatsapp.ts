@@ -1,8 +1,29 @@
 import { toWhatsAppDigits } from '../../../shared/phone';
 import type { BusinessProfile, Estimate, Obligation } from './api';
 import { formatDate, formatINR, formatPeriod } from './format';
+import { buildPaymentTableRows } from './shareCard';
 
 const SIGNATURE_LINE = '_Sent with PayVault_';
+
+function formatBreakdownTable(obligation: Obligation): string {
+  const rows = buildPaymentTableRows(obligation);
+  const labelHeader = 'Service';
+  const amountHeader = 'Amount';
+  const maxLabel = Math.max(labelHeader.length, ...rows.map((r) => r.label.length));
+  const maxAmount = Math.max(amountHeader.length, ...rows.map((r) => r.amount.length));
+  const formatLine = (label: string, amount: string): string =>
+    `${label.padEnd(maxLabel)}  ${amount.padStart(maxAmount)}`;
+  const divider = '-'.repeat(maxLabel + 2 + maxAmount);
+
+  const tableLines = [formatLine(labelHeader, amountHeader), divider];
+  for (const row of rows) {
+    if (row.tone === 'total') {
+      tableLines.push(divider);
+    }
+    tableLines.push(formatLine(row.label, row.amount));
+  }
+  return ['```', ...tableLines, '```'].join('\n');
+}
 
 export function buildEstimateWhatsAppMessage(estimate: Estimate, business: BusinessProfile | null): string {
   const header = business?.businessName ? `*${business.businessName}* — Estimate` : '*Estimate*';
@@ -35,10 +56,8 @@ export function buildPaymentReminderMessage(
   if (obligation.periodTags.length > 0) {
     lines.push(`Period: ${obligation.periodTags.join(', ')}`);
   }
+  lines.push(formatBreakdownTable(obligation));
   lines.push(`*Total due: ${formatINR(obligation.outstandingPaise)}*`);
-  if (obligation.paidPaise > 0) {
-    lines.push(`Total: ${formatINR(obligation.amountPaise)} · Paid: ${formatINR(obligation.paidPaise)}`);
-  }
   lines.push(`Due date: ${formatDate(obligation.dueDate)}`);
   if (obligation.overdueDays > 0) {
     lines.push(`Overdue by ${obligation.overdueDays} day${obligation.overdueDays === 1 ? '' : 's'}`);

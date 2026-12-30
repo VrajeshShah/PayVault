@@ -299,15 +299,22 @@ export interface Obligation {
   updatedAt: string;
 }
 
+export interface ObligationItemInput {
+  catalogServiceId?: string | null;
+  serviceName: string;
+  amountPaise: number;
+}
+
 export interface ObligationInput {
   clientId: string;
   serviceId?: string | null;
   estimateId?: string | null;
   title: string;
-  amountPaise: number;
+  amountPaise?: number;
   dueDate: string;
   periodTags?: string[];
   notes?: string;
+  items: ObligationItemInput[];
 }
 
 export interface ObligationPage {

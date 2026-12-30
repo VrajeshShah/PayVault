@@ -1,25 +1,24 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import ExtendModal from '../components/payments/ExtendModal.svelte';
-  import ObligationForm from '../components/payments/ObligationForm.svelte';
+  import AddPaymentModal, { type AddPaymentPayload } from '../components/payments/AddPaymentModal.svelte';
   import PaymentReminderModal from '../components/payments/PaymentReminderModal.svelte';
   import RecordPaymentModal from '../components/payments/RecordPaymentModal.svelte';
   import {
     createObligation,
     extendObligation,
     getBusinessProfile,
+    listCatalogServices,
     listClients,
-    listEstimates,
     listObligations,
     listTransactions,
     recordPayment,
     voidTransaction,
     type BusinessProfile,
+    type CatalogService,
     type Client,
-    type Estimate,
     type Obligation,
     type ObligationFilter,
-    type ObligationInput,
     type RecordPaymentInput,
     type Transaction
   } from '../lib/api';
@@ -50,7 +49,7 @@
   let transactionsOffset = $state(0);
 
   let clients = $state<Client[]>([]);
-  let estimates = $state<Estimate[]>([]);
+  let catalogServices = $state<CatalogService[]>([]);
   let business = $state<BusinessProfile | null>(null);
   let loading = $state(true);
   let error = $state('');
@@ -104,13 +103,13 @@
   }
 
   async function loadSupportData() {
-    const [clientPage, estPage, profile] = await Promise.all([
+    const [clientPage, services, profile] = await Promise.all([
       listClients({ search: '', status: 'active', limit: 100, offset: 0 }),
-      listEstimates('', 'all', 100, 0),
+      listCatalogServices('active'),
       getBusinessProfile()
     ]);
     clients = clientPage.items;
-    estimates = estPage.items;
+    catalogServices = services;
     business = profile;
   }
 
@@ -133,16 +132,37 @@
     await loadObligations(0, filter);
   }
 
-  async function handleCreateObligation(input: ObligationInput) {
+  async function handleCreateObligation(payload: AddPaymentPayload) {
     modalSubmitting = true;
     modalError = '';
+    let created: Obligation | null = null;
     try {
-      await createObligation(input);
+      created = await createObligation(payload.obligation);
+      if (payload.markPaid && payload.payment) {
+        await recordPayment({
+          clientId: created.clientId,
+          amountPaise: created.amountPaise,
+          method: payload.payment.method,
+          paidOn: payload.payment.paidOn,
+          reference: payload.payment.reference,
+          notes: payload.payment.notes,
+          allocations: [{ obligationId: created.id, amountPaise: created.amountPaise }]
+        });
+        notice = 'Payment added and marked paid.';
+      } else {
+        notice = 'Payment created.';
+      }
       showObligationModal = false;
-      notice = 'Payment created.';
       await loadObligations(0, activeFilter);
     } catch (err) {
-      modalError = err instanceof Error ? err.message : 'Unable to create payment.';
+      const msg = err instanceof Error ? err.message : 'Unable to create payment.';
+      if (created) {
+        showObligationModal = false;
+        await loadObligations(0, activeFilter);
+        error = `Payment created, but marking it paid failed: ${msg}`;
+      } else {
+        modalError = msg;
+      }
     } finally {
       modalSubmitting = false;
     }
@@ -202,7 +222,7 @@
   <header class="flex flex-wrap items-end justify-between gap-3">
     <div>
       <h1 class="text-xl font-semibold tracking-tight">Payments</h1>
-      <p class="mt-0.5 text-xs pv-muted">Add payments with month tags and optional estimate links, send QR reminders on WhatsApp, and mark payments received.</p>
+      <p class="mt-0.5 text-xs pv-muted">Add payments with period tags and service breakdowns, send reminders on WhatsApp, and mark payments received.</p>
     </div>
     <button
       type="button"
@@ -248,7 +268,7 @@
         {#each filterOptions as opt}
           <button
             type="button"
-            class="rounded px-2 py-0.5 text-[11.5px] font-medium transition-colors {activeFilter === opt.key
+            class="rounded px-2 py-0.5 text-xs font-medium transition-colors {activeFilter === opt.key
               ? 'bg-base-300 text-base-content'
               : 'pv-muted hover:bg-base-300/60'}"
             onclick={() => handleFilterChange(opt.key)}
@@ -273,7 +293,7 @@
     {#if obligations.length === 0}
       <div class="pv-panel p-10 text-center">
         <p class="text-sm font-medium">No payment obligations yet</p>
-        <p class="mt-1 text-xs pv-muted">Add a payment manually, tag the months it covers, and optionally link an estimate.</p>
+        <p class="mt-1 text-xs pv-muted">Add a payment manually, tag the period it covers, and itemize its services.</p>
       </div>
     {:else}
       <div class="pv-panel divide-y pv-divider overflow-hidden">
@@ -281,11 +301,11 @@
           <div class="pv-row-hover flex flex-wrap items-start justify-between gap-3 p-4 transition-colors">
             <div class="min-w-0 flex-1 space-y-1.5">
               <div class="flex flex-wrap items-center gap-2">
-                <span class="rounded-full border px-2 py-0.5 text-[10.5px] font-medium {statusBadge(item).cls}">
+                <span class="rounded-full border px-2 py-0.5 text-xs font-medium {statusBadge(item).cls}">
                   {statusBadge(item).label}
                 </span>
                 {#if item.estimateNumber}
-                  <span class="font-mono text-[11px] pv-muted tabular-nums">{item.estimateNumber}</span>
+                  <span class="font-mono text-xs pv-muted tabular-nums">{item.estimateNumber}</span>
                 {/if}
                 <span class="text-xs pv-muted">· {item.clientName}</span>
                 <span class="text-xs pv-muted tabular-nums">· Due {formatDate(item.dueDate)}</span>
@@ -294,14 +314,14 @@
               {#if item.periodTags.length > 0}
                 <div class="flex flex-wrap gap-1">
                   {#each item.periodTags as tag (tag)}
-                    <span class="rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 text-[10.5px] font-medium text-primary">
+                    <span class="rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
                       {tag}
                     </span>
                   {/each}
                 </div>
               {/if}
               {#if item.breakdown.length > 0}
-                <div class="flex flex-wrap gap-x-3 gap-y-0.5 text-[11.5px] pv-muted">
+                <div class="flex flex-wrap gap-x-3 gap-y-0.5 text-xs pv-muted">
                   {#each item.breakdown as b}
                     <span>{b.serviceName}: <span class="tabular-nums">{formatINR(b.amountPaise)}</span></span>
                   {/each}
@@ -313,40 +333,40 @@
               <div class="text-right">
                 <p class="text-sm font-semibold tabular-nums">{formatINR(item.outstandingPaise)}</p>
                 {#if item.paidPaise > 0}
-                  <p class="text-[11px] pv-muted tabular-nums">Paid {formatINR(item.paidPaise)} / {formatINR(item.amountPaise)}</p>
+                  <p class="text-xs pv-muted tabular-nums">Paid {formatINR(item.paidPaise)} / {formatINR(item.amountPaise)}</p>
                 {/if}
               </div>
               {#if item.status === 'pending' || item.status === 'partial'}
                 <div class="flex flex-wrap justify-end gap-1.5">
                   <button
                     type="button"
-                    class="btn btn-xs btn-ghost text-success"
-                    onclick={async () => {
-                      await loadSupportData().catch(() => undefined);
-                      remindingObligation = item;
-                    }}
-                  >
-                    Remind (QR)
-                  </button>
-                  <button
-                    type="button"
-                    class="btn btn-xs btn-ghost"
-                    onclick={() => {
-                      modalError = '';
-                      extendingObligation = item;
-                    }}
-                  >
-                    Extend
-                  </button>
-                  <button
-                    type="button"
-                    class="btn btn-xs btn-primary"
+                    class="btn btn-xs h-8 min-h-0 justify-center whitespace-nowrap rounded-md border border-primary/40 bg-primary/10 px-2.5 text-xs font-medium text-primary hover:bg-primary/20"
                     onclick={() => {
                       modalError = '';
                       payingObligation = item;
                     }}
                   >
                     Mark paid
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-xs h-8 min-h-0 justify-center whitespace-nowrap rounded-md border border-success/35 bg-success/10 px-2.5 text-xs font-medium text-success hover:bg-success/20"
+                    onclick={async () => {
+                      await loadSupportData().catch(() => undefined);
+                      remindingObligation = item;
+                    }}
+                  >
+                    Remind
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-xs h-8 min-h-0 justify-center whitespace-nowrap rounded-md border pv-divider bg-base-200 px-2.5 text-xs font-medium text-base-content hover:bg-base-300"
+                    onclick={() => {
+                      modalError = '';
+                      extendingObligation = item;
+                    }}
+                  >
+                    Extend
                   </button>
                 </div>
               {/if}
@@ -377,7 +397,7 @@
           <div class="min-w-0 flex-1 space-y-0.5">
             <div class="flex items-center gap-2">
               <span class="text-sm font-medium truncate">{tx.clientName}</span>
-              <span class="rounded-full border px-2 py-0.5 text-[10.5px] font-medium capitalize {tx.status === 'voided' ? 'border-error/40 bg-error/10 text-error' : 'border-success/40 bg-success/10 text-success'}">
+              <span class="rounded-full border px-2 py-0.5 text-xs font-medium capitalize {tx.status === 'voided' ? 'border-error/40 bg-error/10 text-error' : 'border-success/40 bg-success/10 text-success'}">
                 {tx.status}
               </span>
             </div>
@@ -408,9 +428,9 @@
 </div>
 
 {#if showObligationModal}
-  <ObligationForm
+  <AddPaymentModal
     {clients}
-    {estimates}
+    {catalogServices}
     submitting={modalSubmitting}
     serverError={modalError}
     onSave={handleCreateObligation}
@@ -450,7 +470,7 @@
   <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" role="presentation">
     <div role="dialog" aria-modal="true" aria-labelledby="void-tx-title" class="pv-panel w-full max-w-sm shadow-2xl">
       <div class="border-b pv-divider px-5 py-4">
-        <h2 id="void-tx-title" class="text-[15px] font-semibold">Void payment</h2>
+        <h2 id="void-tx-title" class="text-base font-semibold">Void payment</h2>
         <p class="mt-0.5 text-xs pv-muted">{formatINR(voidingTx.amountPaise)} from {voidingTx.clientName}. History will be preserved.</p>
       </div>
       <form class="space-y-3 px-5 py-4" onsubmit={handleConfirmVoid}>

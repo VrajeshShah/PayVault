@@ -64,7 +64,8 @@ function createMemoryD1(applyMigrations = true): MockD1 {
       '0006_client_blocking.sql',
       '0007_simplify_clients_and_prospect_estimates.sql',
       '0008_auth_and_catalog_cleanup.sql',
-      '0009_drop_catalog_description.sql'
+      '0009_drop_catalog_description.sql',
+      '0010_payment_obligation_items.sql'
     ]) {
       raw.exec(loadMigration(file));
       raw.prepare('INSERT INTO d1_migrations (name) VALUES (?)').run(file);
@@ -233,7 +234,7 @@ describe('PayVault Worker API (M1 + M2 parity)', () => {
     expect(info).toEqual({
       name: 'PayVault',
       version: '0.6.0',
-      schemaVersion: 9,
+      schemaVersion: 10,
       databasePath: 'cloudflare-d1:payvault-db',
       theme: 'dark'
     });

@@ -13,15 +13,22 @@ import {
   voidTransaction
 } from '../services/payments';
 
+const obligationItemInputSchema = z.strictObject({
+  catalogServiceId: z.string().nullable().optional(),
+  serviceName: z.string(),
+  amountPaise: z.number().int().positive().max(999_999_999_999)
+});
+
 const obligationInputSchema = z.strictObject({
   clientId: z.string(),
   serviceId: z.string().nullable().optional(),
   estimateId: z.string().nullable().optional(),
   title: z.string(),
-  amountPaise: z.number().int().positive().max(999_999_999_999),
+  amountPaise: z.number().int().positive().max(999_999_999_999).optional(),
   dueDate: z.string(),
   periodTags: z.array(z.string().max(40)).max(24).optional().default([]),
-  notes: z.string().optional().default('')
+  notes: z.string().optional().default(''),
+  items: z.array(obligationItemInputSchema).min(1).max(25)
 });
 
 const recordPaymentSchema = z.strictObject({

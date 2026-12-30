@@ -71,11 +71,19 @@ describe('whatsapp message builders', () => {
     expect(msg.endsWith('_Sent with PayVault_')).toBe(true);
   });
 
-  it('formats concise payment reminder without EST code or Client line, keeping UPI and totals readable', () => {
+  it('formats payment reminder with aligned monospace breakdown table matching buildPaymentTableRows', () => {
     const msg = buildPaymentReminderMessage(obligation, business);
     expect(msg).toContain('*Payment Reminder*');
     expect(msg).toContain('From Shah Advisory');
     expect(msg).toContain('Period: Dec 2026');
+    expect(msg).toContain('```');
+    expect(msg).toContain('Service');
+    expect(msg).toContain('Amount');
+    expect(msg).toContain('GST Filing');
+    expect(msg).toContain('₹10,500.00');
+    expect(msg).toContain('Bookkeeping');
+    expect(msg).toContain('₹18,000.00');
+    expect(msg).toContain('Total due');
     expect(msg).toContain('*Total due: ₹28,500.00*');
     expect(msg).toContain('Overdue by 5 days');
     expect(msg).toContain('*Pay via UPI*: shahadvisory@okaxis');
@@ -83,16 +91,18 @@ describe('whatsapp message builders', () => {
     expect(msg).toContain('_(Payment card & QR attached)_');
     expect(msg).not.toContain('EST-2026-0001-ABCD');
     expect(msg).not.toContain('Client:');
-    expect(msg).not.toContain('```');
     expect(msg.endsWith('_Sent with PayVault_')).toBe(true);
   });
 
-  it('includes Paid summary for partial obligations and drops QR mention when no QR exists', () => {
+  it('includes Paid row inside table for partial obligations and drops QR mention when no QR exists', () => {
     const msg = buildPaymentReminderMessage(
       { ...obligation, paidPaise: 1000000, outstandingPaise: 1850000, overdueDays: 0 },
       { ...business, qrImageDataUrl: '' }
     );
-    expect(msg).toContain('Total: ₹28,500.00 · Paid: ₹10,000.00');
+    expect(msg).toContain('```');
+    expect(msg).toContain('Paid');
+    expect(msg).toContain('-₹10,000.00');
+    expect(msg).toContain('Total due');
     expect(msg).toContain('*Total due: ₹18,500.00*');
     expect(msg).toContain('_(Payment card attached)_');
   });

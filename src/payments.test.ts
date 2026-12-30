@@ -83,7 +83,8 @@ function createMemoryD1(): MockD1 {
     '0006_client_blocking.sql',
     '0007_simplify_clients_and_prospect_estimates.sql',
     '0008_auth_and_catalog_cleanup.sql',
-    '0009_drop_catalog_description.sql'
+    '0009_drop_catalog_description.sql',
+    '0010_payment_obligation_items.sql'
   ]) {
     raw.exec(loadMigration(file));
     raw.prepare('INSERT INTO d1_migrations (name) VALUES (?)').run(file);
@@ -381,7 +382,22 @@ describe('PayVault v0.2.0 Catalog, Business QR, Decoupled Estimates & Tagged Pay
     const c2 = (await (await app.request('/api/clients', jsonReq('POST', { name: 'Beacon Co', phone: '+91 9876500000' }), env)).json()) as Client;
 
     // Prospect estimate (clientId NULL) cannot be linked to a payment obligation.
-    expect((await app.request('/api/payments/obligations', jsonReq('POST', { clientId: c1.id, estimateId: prospectEst.id, title: 'Prospect link blocked', amountPaise: 5000, dueDate: soonDue }), env)).status).toBe(409);
+    expect(
+      (
+        await app.request(
+          '/api/payments/obligations',
+          jsonReq('POST', {
+            clientId: c1.id,
+            estimateId: prospectEst.id,
+            title: 'Prospect link blocked',
+            amountPaise: 5000,
+            dueDate: soonDue,
+            items: [{ serviceName: 'GST Filing', amountPaise: 5000 }]
+          }),
+          env
+        )
+      ).status
+    ).toBe(409);
 
     // Seed a legacy pre-v0.4.0 linked estimate directly via SQL to verify LEFT JOIN N-1 compatibility.
     const legacyEstId = 'legacy-est-1';
@@ -416,34 +432,86 @@ describe('PayVault v0.2.0 Catalog, Business QR, Decoupled Estimates & Tagged Pay
     expect(estList.total).toBe(1);
 
     // Reject cross-client estimate reference on payment creation.
-    expect((await app.request('/api/payments/obligations', jsonReq('POST', { clientId: c2.id, estimateId: est.id, title: 'Wrong client', amountPaise: 5000, dueDate: soonDue }), env)).status).toBe(409);
+    expect(
+      (
+        await app.request(
+          '/api/payments/obligations',
+          jsonReq('POST', {
+            clientId: c2.id,
+            estimateId: est.id,
+            title: 'Wrong client',
+            amountPaise: 5000,
+            dueDate: soonDue,
+            items: [{ serviceName: 'GST Filing', amountPaise: 5000 }]
+          }),
+          env
+        )
+      ).status
+    ).toBe(409);
 
     // Reject control characters in periodTags (both embedded and leading/trailing whitespace-like).
-    expect((await app.request('/api/payments/obligations', jsonReq('POST', { clientId: c1.id, title: 'Bad tag', amountPaise: 5000, dueDate: soonDue, periodTags: ['Jan\x002027'] }), env)).status).toBe(400);
-    expect((await app.request('/api/payments/obligations', jsonReq('POST', { clientId: c1.id, title: 'Trailing newline tag', amountPaise: 5000, dueDate: soonDue, periodTags: ['Jan 2027\n'] }), env)).status).toBe(400);
+    expect(
+      (
+        await app.request(
+          '/api/payments/obligations',
+          jsonReq('POST', {
+            clientId: c1.id,
+            title: 'Bad tag',
+            amountPaise: 5000,
+            dueDate: soonDue,
+            periodTags: ['Jan\x002027'],
+            items: [{ serviceName: 'GST Filing', amountPaise: 5000 }]
+          }),
+          env
+        )
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await app.request(
+          '/api/payments/obligations',
+          jsonReq('POST', {
+            clientId: c1.id,
+            title: 'Trailing newline tag',
+            amountPaise: 5000,
+            dueDate: soonDue,
+            periodTags: ['Jan 2027\n'],
+            items: [{ serviceName: 'GST Filing', amountPaise: 5000 }]
+          }),
+          env
+        )
+      ).status
+    ).toBe(400);
     // Reject trailing control characters in catalog name and estimate title before trimming.
     expect((await app.request('/api/catalog', jsonReq('POST', { name: 'Audit\t' }), env)).status).toBe(400);
     expect((await app.request('/api/estimates', jsonReq('POST', { clientName: 'Pkg Client', title: 'Pkg\n', billingTerm: '1_year', items: [{ serviceName: 'GST', amountPaise: 1000 }] }), env)).status).toBe(400);
 
-    // Create decoupled payment linked to estimate with multi-month tags!
+    // Create decoupled payment linked to estimate with multi-month tags and direct service items!
     const ob1Res = await app.request(
       '/api/payments/obligations',
       jsonReq('POST', {
         clientId: c1.id,
         estimateId: est.id,
         title: 'Q1 Compliance Installment',
-        amountPaise: 100000,
         dueDate: pastDue,
-        periodTags: ['Jan 2027', 'Feb 2027', 'Mar 2027', 'jan 2027'] // duplicate case-insensitive deduped
+        periodTags: ['Jan 2027', 'Feb 2027', 'Mar 2027', 'jan 2027'], // duplicate case-insensitive deduped
+        items: [
+          { catalogServiceId: svc1.id, serviceName: 'GST Filing', amountPaise: 60000 },
+          { catalogServiceId: svc2.id, serviceName: 'ITR Filing', amountPaise: 40000 }
+        ]
       }),
       env
     );
     expect(ob1Res.status).toBe(201);
     const ob1 = (await ob1Res.json()) as Obligation;
+    expect(ob1.amountPaise).toBe(100000);
     expect(ob1.estimateId).toBe(est.id);
     expect(ob1.estimateNumber).toBe(est.estimateNumber);
     expect(ob1.periodTags).toEqual(['Jan 2027', 'Feb 2027', 'Mar 2027']);
-    expect(ob1.breakdown.length).toBe(2);
+    expect(ob1.breakdown).toEqual([
+      { serviceName: 'GST Filing', amountPaise: 60000 },
+      { serviceName: 'ITR Filing', amountPaise: 40000 }
+    ]);
 
     // Multiple payments can independently reference the SAME estimate!
     const obExtraRes = await app.request(
@@ -454,7 +522,8 @@ describe('PayVault v0.2.0 Catalog, Business QR, Decoupled Estimates & Tagged Pay
         title: 'Q2 Compliance Installment',
         amountPaise: 50000,
         dueDate: addDaysISO(today, 30),
-        periodTags: ['Apr 2027', 'May 2027', 'Jun 2027']
+        periodTags: ['Apr 2027', 'May 2027', 'Jun 2027'],
+        items: [{ catalogServiceId: svc1.id, serviceName: 'GST Filing', amountPaise: 50000 }]
       }),
       env
     );
@@ -475,7 +544,19 @@ describe('PayVault v0.2.0 Catalog, Business QR, Decoupled Estimates & Tagged Pay
     expect(((await untouchedOb.json()) as ObligationPage).items[0].breakdown.length).toBe(2);
 
     // Manual due-soon obligation for client 2.
-    const ob2 = (await (await app.request('/api/payments/obligations', jsonReq('POST', { clientId: c2.id, title: 'DNS Setup', amountPaise: 50000, dueDate: soonDue }), env)).json()) as Obligation;
+    const ob2 = (await (
+      await app.request(
+        '/api/payments/obligations',
+        jsonReq('POST', {
+          clientId: c2.id,
+          title: 'DNS Setup',
+          amountPaise: 50000,
+          dueDate: soonDue,
+          items: [{ serviceName: 'DNS Setup', amountPaise: 50000 }]
+        }),
+        env
+      )
+    ).json()) as Obligation;
 
     // trg_obligations_estimate_client_update_guard rejects linking a NULL-client prospect estimate via UPDATE.
     expect(() => {
@@ -519,6 +600,7 @@ describe('PayVault v0.2.0 Catalog, Business QR, Decoupled Estimates & Tagged Pay
     const extBody = (await (await app.request(`/api/payments/obligations/${ob2.id}/extend`, jsonReq('POST', { newDueDate: newDue, reason: 'Delayed' }), env)).json()) as { obligation: Obligation; extension: Extension };
     expect(extBody.obligation.originalDueDate).toBe(soonDue);
     expect(extBody.extension.newDueDate).toBe(newDue);
+    expect(extBody.obligation.breakdown).toEqual([{ serviceName: 'DNS Setup', amountPaise: 50000 }]);
 
     const summary = (await (await app.request('/api/overview', {}, env)).json()) as OverviewSummary;
     expect(summary.overdueCount).toBe(1);
@@ -529,7 +611,19 @@ describe('PayVault v0.2.0 Catalog, Business QR, Decoupled Estimates & Tagged Pay
     // 12-allocation query budget check.
     const ids: string[] = [];
     for (let i = 0; i < 12; i++) {
-      const ob = (await (await app.request('/api/payments/obligations', jsonReq('POST', { clientId: c2.id, title: `Item ${i}`, amountPaise: 1000, dueDate: addDaysISO(today, 20) }), env)).json()) as Obligation;
+      const ob = (await (
+        await app.request(
+          '/api/payments/obligations',
+          jsonReq('POST', {
+            clientId: c2.id,
+            title: `Item ${i}`,
+            amountPaise: 1000,
+            dueDate: addDaysISO(today, 20),
+            items: [{ serviceName: `Service ${i}`, amountPaise: 1000 }]
+          }),
+          env
+        )
+      ).json()) as Obligation;
       ids.push(ob.id);
     }
     db.resetQueryCount();
@@ -665,5 +759,131 @@ describe('PayVault v0.2.0 Catalog, Business QR, Decoupled Estimates & Tagged Pay
 
     const badClientFilter = await app.request('/api/estimates?clientId=%0C', {}, makeEnv(upgradeDb));
     expect(badClientFilter.status).toBe(400);
+  });
+
+  it('enforces payment_obligation_items validation, direct-first breakdown with legacy fallback, and FK cascades', async () => {
+    const db = createMemoryD1();
+    const env = makeEnv(db);
+    const today = todayISODate();
+
+    const client = (await (
+      await app.request('/api/clients', jsonReq('POST', { name: 'Breakdown Corp', phone: '+91 9876543211' }), env)
+    ).json()) as Client;
+    const svcA = (await (
+      await app.request('/api/catalog', jsonReq('POST', { name: 'GST Filing', defaultAmountPaise: 0 }), env)
+    ).json()) as CatalogService;
+    const svcB = (await (
+      await app.request('/api/catalog', jsonReq('POST', { name: 'Audit Support', defaultAmountPaise: 0 }), env)
+    ).json()) as CatalogService;
+
+    // Missing items or empty items -> 400
+    expect(
+      (await app.request('/api/payments/obligations', jsonReq('POST', { clientId: client.id, title: 'No items', dueDate: today }), env)).status
+    ).toBe(400);
+    expect(
+      (await app.request('/api/payments/obligations', jsonReq('POST', { clientId: client.id, title: 'Empty items', dueDate: today, items: [] }), env)).status
+    ).toBe(400);
+
+    // Mismatched amountPaise -> 400 VALIDATION_ERROR
+    const mismatchRes = await app.request(
+      '/api/payments/obligations',
+      jsonReq('POST', {
+        clientId: client.id,
+        title: 'Mismatch',
+        amountPaise: 99999,
+        dueDate: today,
+        items: [{ catalogServiceId: svcA.id, serviceName: 'GST Filing', amountPaise: 50000 }]
+      }),
+      env
+    );
+    expect(mismatchRes.status).toBe(400);
+    expect(((await mismatchRes.json()) as { error: { code: string } }).error.code).toBe('VALIDATION_ERROR');
+
+    // Unknown catalogServiceId -> 404
+    const missingSvcRes = await app.request(
+      '/api/payments/obligations',
+      jsonReq('POST', {
+        clientId: client.id,
+        title: 'Missing Catalog',
+        dueDate: today,
+        items: [{ catalogServiceId: 'does-not-exist', serviceName: 'Ghost', amountPaise: 10000 }]
+      }),
+      env
+    );
+    expect(missingSvcRes.status).toBe(404);
+
+    // Seed legacy estimate + linked obligation with NO direct payment_obligation_items
+    db.raw
+      .prepare(
+        "INSERT INTO estimates (id, estimate_number, client_id, prospect_name, prospect_phone, title, billing_term, custom_days, status, total_paise, due_date, notes, approved_at, created_at, updated_at) VALUES ('leg-est-fb', 'EST-2026-FB01', ?, '', '', 'Legacy Pkg', '1_year', NULL, 'approved', 80000, ?, '', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')"
+      )
+      .run(client.id, today);
+    db.raw
+      .prepare(
+        "INSERT INTO estimate_items (id, estimate_id, catalog_service_id, service_name, amount_paise, sort_order) VALUES ('leg-fb-i1', 'leg-est-fb', ?, 'Legacy Service', 80000, 0)"
+      )
+      .run(svcA.id);
+    db.raw
+      .prepare(
+        "INSERT INTO payment_obligations (id, client_id, service_id, agreement_id, estimate_id, title, amount_paise, original_due_date, due_date, status, notes, period_tags, created_at, updated_at) VALUES ('leg-ob-fb', ?, NULL, NULL, 'leg-est-fb', 'Legacy Payment', 80000, ?, ?, 'pending', '', '[]', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')"
+      )
+      .run(client.id, today, today);
+
+    // Direct items created without amountPaise (derived server-side)
+    const directRes = await app.request(
+      '/api/payments/obligations',
+      jsonReq('POST', {
+        clientId: client.id,
+        estimateId: 'leg-est-fb',
+        title: 'Direct Override Payment',
+        dueDate: today,
+        items: [
+          { catalogServiceId: svcA.id, serviceName: 'GST Filing', amountPaise: 30000 },
+          { catalogServiceId: svcB.id, serviceName: 'Audit Support', amountPaise: 45000 }
+        ]
+      }),
+      env
+    );
+    expect(directRes.status).toBe(201);
+    const directOb = (await directRes.json()) as Obligation;
+    expect(directOb.amountPaise).toBe(75000);
+    expect(directOb.breakdown).toEqual([
+      { serviceName: 'GST Filing', amountPaise: 30000 },
+      { serviceName: 'Audit Support', amountPaise: 45000 }
+    ]);
+
+    // List returns direct items for directOb AND legacy fallback for leg-ob-fb!
+    const page = (await (await app.request(`/api/payments/obligations?clientId=${client.id}`, {}, env)).json()) as ObligationPage;
+    const foundDirect = page.items.find((o) => o.id === directOb.id);
+    const foundLegacy = page.items.find((o) => o.id === 'leg-ob-fb');
+    expect(foundDirect?.breakdown).toEqual([
+      { serviceName: 'GST Filing', amountPaise: 30000 },
+      { serviceName: 'Audit Support', amountPaise: 45000 }
+    ]);
+    expect(foundLegacy?.breakdown).toEqual([{ serviceName: 'Legacy Service', amountPaise: 80000 }]);
+
+    // Extend returns populated breakdown for both direct and legacy obligations
+    const nextDue = addDaysISO(today, 14);
+    const extDirect = (await (await app.request(`/api/payments/obligations/${directOb.id}/extend`, jsonReq('POST', { newDueDate: nextDue }), env)).json()) as { obligation: Obligation };
+    expect(extDirect.obligation.breakdown).toEqual([
+      { serviceName: 'GST Filing', amountPaise: 30000 },
+      { serviceName: 'Audit Support', amountPaise: 45000 }
+    ]);
+
+    // ON DELETE SET NULL on catalog service delete (remove estimate_items FK first)
+    db.raw.prepare('DELETE FROM estimate_items WHERE catalog_service_id = ?').run(svcB.id);
+    db.raw.prepare('DELETE FROM service_catalog WHERE id = ?').run(svcB.id);
+    const remainingItem = db.raw
+      .prepare('SELECT catalog_service_id, service_name FROM payment_obligation_items WHERE obligation_id = ? AND service_name = ?')
+      .get(directOb.id, 'Audit Support') as { catalog_service_id: string | null; service_name: string };
+    expect(remainingItem).toEqual({ catalog_service_id: null, service_name: 'Audit Support' });
+
+    // ON DELETE CASCADE on obligation delete (remove extension FK first)
+    db.raw.prepare('DELETE FROM extensions WHERE obligation_id = ?').run(directOb.id);
+    db.raw.prepare('DELETE FROM payment_obligations WHERE id = ?').run(directOb.id);
+    const cascaded = db.raw
+      .prepare('SELECT COUNT(*) AS cnt FROM payment_obligation_items WHERE obligation_id = ?')
+      .get(directOb.id) as { cnt: number };
+    expect(Number(cascaded.cnt)).toBe(0);
   });
 });

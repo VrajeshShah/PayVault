@@ -15,6 +15,7 @@ export interface Bindings {
   SESSION_SECRET?: string;
   ALLOWED_EMAILS?: string;
   APP_URL?: string;
+  DEV_AUTH_BYPASS?: string;
 }
 
 export interface Variables {

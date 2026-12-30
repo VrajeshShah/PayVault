@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import type { Client, ClientInput, ClientPage, ListClientsFilter, Obligation } from '../lib/api';
+import type { CatalogService, Client, ClientInput, ClientPage, ListClientsFilter, Obligation } from '../lib/api';
 
 const mockListClients = vi.fn<(filter: ListClientsFilter) => Promise<ClientPage>>();
+const mockListCatalogServices = vi.fn<(status?: string) => Promise<CatalogService[]>>();
 const mockCreateClient = vi.fn<(input: ClientInput) => Promise<Client>>();
 const mockUpdateClient = vi.fn<(id: string, input: ClientInput) => Promise<Client>>();
 const mockSetClientStatus = vi.fn<(id: string, status: 'active' | 'archived') => Promise<Client>>();
@@ -17,6 +18,7 @@ const mockRecordPayment = vi.fn();
 
 vi.mock('../lib/api', () => ({
   listClients: (filter: ListClientsFilter) => mockListClients(filter),
+  listCatalogServices: (status?: string) => mockListCatalogServices(status),
   createClient: (input: ClientInput) => mockCreateClient(input),
   updateClient: (id: string, input: ClientInput) => mockUpdateClient(id, input),
   setClientStatus: (id: string, status: 'active' | 'archived') => mockSetClientStatus(id, status),
@@ -45,6 +47,25 @@ const sampleClient: Client = {
   createdAt: '2026-12-20T10:00:00Z',
   updatedAt: '2026-12-21T10:00:00Z'
 };
+
+const sampleCatalog: CatalogService[] = [
+  {
+    id: 'cat-1',
+    name: 'GST Filing',
+    defaultAmountPaise: 0,
+    status: 'active',
+    createdAt: '2026-12-01T00:00:00Z',
+    updatedAt: '2026-12-01T00:00:00Z'
+  },
+  {
+    id: 'cat-2',
+    name: 'ITR Filing',
+    defaultAmountPaise: 0,
+    status: 'active',
+    createdAt: '2026-12-01T00:00:00Z',
+    updatedAt: '2026-12-01T00:00:00Z'
+  }
+];
 
 function makeObligation(overrides: Partial<Obligation> = {}): Obligation {
   return {
@@ -78,6 +99,7 @@ function makeObligation(overrides: Partial<Obligation> = {}): Obligation {
 describe('Clients page (v0.4.0)', () => {
   beforeEach(() => {
     mockListClients.mockReset();
+    mockListCatalogServices.mockReset();
     mockCreateClient.mockReset();
     mockUpdateClient.mockReset();
     mockSetClientStatus.mockReset();
@@ -91,6 +113,7 @@ describe('Clients page (v0.4.0)', () => {
     mockRecordPayment.mockReset();
 
     mockListClients.mockResolvedValue({ items: [], total: 0, limit: 25, offset: 0 });
+    mockListCatalogServices.mockResolvedValue(sampleCatalog);
     mockListObligations.mockResolvedValue({ items: [], total: 0, limit: 25, offset: 0 });
     mockGetBusinessProfile.mockResolvedValue({ businessName: '', payeeName: '', upiId: '', qrImageDataUrl: '' });
   });
@@ -127,11 +150,20 @@ describe('Clients page (v0.4.0)', () => {
     // On-demand fetching only: initial Clients list load must not fetch obligations per row.
     expect(mockListObligations).not.toHaveBeenCalled();
 
-    // Inline actions appear for active client with pending payments (Extend moved inside ClientDetail)
-    expect(within(listSection).getAllByRole('button', { name: 'Remind' }).length).toBe(2);
-    expect(within(listSection).getAllByRole('button', { name: 'Mark paid' }).length).toBe(2);
-    expect(within(listSection).getAllByRole('button', { name: 'Add payment' }).length).toBe(2);
-    expect(within(listSection).getAllByRole('button', { name: 'Block' }).length).toBe(2);
+    // Inline actions appear in exact order: Mark paid -> Remind -> Add payment -> Block
+    const desktopButtons = Array.from(
+      listSection.querySelectorAll('.hidden.md\\:block tbody button')
+    )
+      .map((el) => el.textContent?.trim())
+      .filter((t) => t !== 'Acme Studio');
+    expect(desktopButtons).toEqual(['Mark paid', 'Remind', 'Add payment', 'Block']);
+
+    const mobileGrid = listSection.querySelector('.md\\:hidden .grid.grid-cols-2');
+    expect(mobileGrid).toBeTruthy();
+    const mobileButtons = Array.from(mobileGrid?.querySelectorAll('button') ?? []).map((el) =>
+      el.textContent?.trim()
+    );
+    expect(mobileButtons).toEqual(['Mark paid', 'Remind', 'Add payment', 'Block']);
     expect(within(listSection).queryByRole('button', { name: 'Extend' })).toBeNull();
   });
 
@@ -234,7 +266,7 @@ describe('Clients page (v0.4.0)', () => {
     });
   });
 
-  it('opens AddClientPaymentModal defaulting to 1 Year, allows manual month tags for Quarter/6 Months, and supports Mark paid now', async () => {
+  it('opens AddPaymentModal with locked client chip, defaults to 1 Year, requires service rows, and supports Mark paid now', async () => {
     const createdOb = makeObligation({ id: 'ob-new', title: 'Quarterly Package — Feb 2027, Mar 2027, Apr 2027', amountPaise: 1500000, periodTags: ['Feb 2027', 'Mar 2027', 'Apr 2027'] });
     mockListClients.mockResolvedValue({ items: [sampleClient], total: 1, limit: 25, offset: 0 });
     mockCreateObligation.mockResolvedValueOnce(createdOb);
@@ -246,7 +278,10 @@ describe('Clients page (v0.4.0)', () => {
     });
 
     await fireEvent.click(screen.getAllByRole('button', { name: 'Add payment' })[0]);
-    const dialog = screen.getByRole('dialog');
+    const dialog = await screen.findByRole('dialog');
+
+    // Locked client chip shown
+    expect(within(dialog).getByText('Acme Studio · +91 9876543210')).toBeTruthy();
 
     // Defaults to 1 Year (year selector only)
     const oneYearBtn = within(dialog).getByRole('button', { name: '1 Year' });
@@ -273,7 +308,7 @@ describe('Clients page (v0.4.0)', () => {
     expect(within(dialog).getByText('Dec 2026')).toBeTruthy();
     expect(within(dialog).getByText('Jan 2027')).toBeTruthy();
 
-    await fireEvent.input(within(dialog).getByLabelText(/Amount \(INR\)/), { target: { value: '15000' } });
+    await fireEvent.input(within(dialog).getByLabelText('Service 1 amount in INR'), { target: { value: '15000' } });
 
     // Enable Mark paid now
     await fireEvent.click(within(dialog).getByLabelText('Mark paid now'));
@@ -288,7 +323,8 @@ describe('Clients page (v0.4.0)', () => {
           clientId: 'c-1',
           title: 'Quarterly Package — Nov 2026, Dec 2026, Jan 2027',
           amountPaise: 1500000,
-          periodTags: ['Nov 2026', 'Dec 2026', 'Jan 2027']
+          periodTags: ['Nov 2026', 'Dec 2026', 'Jan 2027'],
+          items: [{ catalogServiceId: 'cat-1', serviceName: 'GST Filing', amountPaise: 1500000 }]
         })
       );
       expect(mockRecordPayment).toHaveBeenCalledWith(
@@ -490,7 +526,7 @@ describe('Clients page (v0.4.0)', () => {
     expect(submitBtn.disabled).toBe(true);
   });
 
-  it('supports AddClientPaymentModal unpaid creation, period tag generation, and partial error when mark-paid fails', async () => {
+  it('supports AddPaymentModal unpaid creation, period tag generation, and partial error when mark-paid fails', async () => {
     const createdOb = makeObligation({ id: 'ob-unpaid', title: 'Half-Yearly Package — H2 2027', amountPaise: 900000 });
     mockListClients.mockResolvedValue({ items: [sampleClient], total: 1, limit: 25, offset: 0 });
     mockCreateObligation
@@ -505,15 +541,15 @@ describe('Clients page (v0.4.0)', () => {
 
     // 1. Create unpaid 6-Month payment (no recordPayment call)
     await fireEvent.click(screen.getAllByRole('button', { name: 'Add payment' })[0]);
-    const dialog1 = screen.getByRole('dialog');
+    const dialog1 = await screen.findByRole('dialog');
     await fireEvent.click(within(dialog1).getByRole('button', { name: 'Add payment' }));
-    expect(within(dialog1).getByText('Enter a valid positive amount in INR.')).toBeTruthy();
+    expect(within(dialog1).getByText('Enter a valid positive INR amount for "GST Filing".')).toBeTruthy();
     expect(mockCreateObligation).not.toHaveBeenCalled();
 
     await fireEvent.click(within(dialog1).getByRole('button', { name: '6 Months' }));
     await fireEvent.change(within(dialog1).getByLabelText(/Year/), { target: { value: '2027' } });
     await fireEvent.click(within(dialog1).getByRole('button', { name: 'Jul' }));
-    await fireEvent.input(within(dialog1).getByLabelText(/Amount \(INR\)/), { target: { value: '9000' } });
+    await fireEvent.input(within(dialog1).getByLabelText('Service 1 amount in INR'), { target: { value: '9000' } });
     await fireEvent.click(within(dialog1).getByRole('button', { name: 'Add payment' }));
 
     await waitFor(() => {
@@ -522,7 +558,8 @@ describe('Clients page (v0.4.0)', () => {
           clientId: 'c-1',
           title: '6-Month Package — Jul 2027, Aug 2027, Sep 2027, Oct 2027, Nov 2027, Dec 2027',
           amountPaise: 900000,
-          periodTags: ['Jul 2027', 'Aug 2027', 'Sep 2027', 'Oct 2027', 'Nov 2027', 'Dec 2027']
+          periodTags: ['Jul 2027', 'Aug 2027', 'Sep 2027', 'Oct 2027', 'Nov 2027', 'Dec 2027'],
+          items: [{ catalogServiceId: 'cat-1', serviceName: 'GST Filing', amountPaise: 900000 }]
         })
       );
     });
@@ -530,12 +567,12 @@ describe('Clients page (v0.4.0)', () => {
 
     // 2. Create 1-Month payment with Mark paid now where createObligation succeeds and recordPayment fails
     await fireEvent.click(screen.getAllByRole('button', { name: 'Add payment' })[0]);
-    const dialog2 = screen.getByRole('dialog');
+    const dialog2 = await screen.findByRole('dialog');
     await fireEvent.click(within(dialog2).getByRole('button', { name: '1 Month' }));
     await fireEvent.change(within(dialog2).getByLabelText(/Year/), { target: { value: '2027' } });
     await fireEvent.change(within(dialog2).getByLabelText(/Month/), { target: { value: '2' } });
     expect(within(dialog2).getByText('Mar 2027')).toBeTruthy();
-    await fireEvent.input(within(dialog2).getByLabelText(/Amount \(INR\)/), { target: { value: '4000' } });
+    await fireEvent.input(within(dialog2).getByLabelText('Service 1 amount in INR'), { target: { value: '4000' } });
     await fireEvent.click(within(dialog2).getByLabelText('Mark paid now'));
     await fireEvent.click(within(dialog2).getByRole('button', { name: 'Save & mark paid' }));
 
@@ -549,7 +586,8 @@ describe('Clients page (v0.4.0)', () => {
       expect.objectContaining({
         title: 'Monthly Package — Mar 2027',
         amountPaise: 400000,
-        periodTags: ['Mar 2027']
+        periodTags: ['Mar 2027'],
+        items: [{ catalogServiceId: 'cat-1', serviceName: 'GST Filing', amountPaise: 400000 }]
       })
     );
   });

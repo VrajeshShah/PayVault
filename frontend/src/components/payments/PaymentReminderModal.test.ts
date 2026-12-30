@@ -6,11 +6,15 @@ const mockRenderPaymentReminderCard = vi.fn<() => Promise<Blob>>();
 const mockCopyBlobToClipboard = vi.fn<(p: Promise<Blob>) => Promise<boolean>>();
 const mockDataUrlToPngBlob = vi.fn<() => Promise<Blob>>();
 
-vi.mock('../../lib/shareCard', () => ({
-  renderPaymentReminderCard: () => mockRenderPaymentReminderCard(),
-  copyBlobToClipboard: (p: Promise<Blob>) => mockCopyBlobToClipboard(p),
-  dataUrlToPngBlob: () => mockDataUrlToPngBlob()
-}));
+vi.mock('../../lib/shareCard', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../lib/shareCard')>();
+  return {
+    ...actual,
+    renderPaymentReminderCard: () => mockRenderPaymentReminderCard(),
+    copyBlobToClipboard: (p: Promise<Blob>) => mockCopyBlobToClipboard(p),
+    dataUrlToPngBlob: () => mockDataUrlToPngBlob()
+  };
+});
 
 import PaymentReminderModal from './PaymentReminderModal.svelte';
 
@@ -83,8 +87,11 @@ describe('PaymentReminderModal', () => {
     expect(screen.getByText('Total due')).toBeTruthy();
 
     const preview = screen.getByLabelText('WhatsApp message') as HTMLTextAreaElement;
+    expect(preview.value).toContain('```');
+    expect(preview.value).toContain('GST Filing');
+    expect(preview.value).toContain('Bookkeeping');
+    expect(preview.value).toContain('-₹8,500.00');
     expect(preview.value).toContain('*Total due: ₹20,000.00*');
-    expect(preview.value).toContain('Paid: ₹8,500.00');
     expect(preview.value).not.toContain('EST-2026-0002-BE7B');
     expect(preview.value).not.toContain('Client:');
     expect(preview.value.endsWith('_Sent with PayVault_')).toBe(true);

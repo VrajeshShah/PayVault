@@ -2,6 +2,7 @@
   import type { BusinessProfile, Obligation } from '../../lib/api';
   import { formatDate, formatINR } from '../../lib/format';
   import {
+    buildPaymentTableRows,
     copyBlobToClipboard,
     dataUrlToPngBlob,
     renderPaymentReminderCard
@@ -20,6 +21,7 @@
   let qrStatus = $state<'idle' | 'copied' | 'error'>('idle');
   let waHint = $state('');
 
+  const tableRows = $derived(buildPaymentTableRows(obligation));
   const message = $derived(buildPaymentReminderMessage(obligation, business));
   const waUrl = $derived(buildWhatsAppUrl(obligation.clientPhone, message));
   const canShareFiles = $derived(
@@ -149,22 +151,18 @@
       {/if}
 
       <div class="divide-y pv-divider rounded-md border pv-divider">
-        {#each obligation.breakdown as item}
-          <div class="flex items-center justify-between gap-3 px-3 py-2 text-xs">
-            <span class="font-medium truncate">{item.serviceName}</span>
-            <span class="shrink-0 tabular-nums font-medium">{formatINR(item.amountPaise)}</span>
+        {#each tableRows as row}
+          <div
+            class="flex items-center justify-between gap-3 px-3 py-2 text-xs {row.tone === 'total'
+              ? 'bg-base-200/60 font-semibold'
+              : row.tone === 'muted'
+                ? 'pv-muted'
+                : 'font-medium'}"
+          >
+            <span class="truncate">{row.label}</span>
+            <span class="shrink-0 tabular-nums">{row.amount}</span>
           </div>
         {/each}
-        {#if obligation.paidPaise > 0}
-          <div class="flex items-center justify-between gap-3 px-3 py-2 text-xs pv-muted">
-            <span>Paid</span>
-            <span class="shrink-0 tabular-nums">-{formatINR(obligation.paidPaise)}</span>
-          </div>
-        {/if}
-        <div class="flex items-center justify-between gap-3 bg-base-200/60 px-3 py-2 text-xs font-semibold">
-          <span>Total due</span>
-          <span class="shrink-0 tabular-nums">{formatINR(obligation.outstandingPaise)}</span>
-        </div>
       </div>
 
       <div>

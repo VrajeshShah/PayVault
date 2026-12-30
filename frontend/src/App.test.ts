@@ -39,7 +39,7 @@ import App from './App.svelte';
 const defaultInfo: AppInfo = {
   name: 'PayVault',
   version: '0.6.0',
-  schemaVersion: 9,
+  schemaVersion: 10,
   databasePath: 'cloudflare-d1:payvault-db',
   theme: 'dark'
 };

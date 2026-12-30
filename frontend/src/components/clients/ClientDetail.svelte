@@ -2,7 +2,7 @@
   import ClientForm from './ClientForm.svelte';
   import UnblockClientModal from './UnblockClientModal.svelte';
   import ExtendClientModal from './ExtendClientModal.svelte';
-  import AddClientPaymentModal, { type AddClientPaymentPayload } from './AddClientPaymentModal.svelte';
+  import AddPaymentModal, { type AddPaymentPayload } from '../payments/AddPaymentModal.svelte';
   import PaymentReminderModal from '../payments/PaymentReminderModal.svelte';
   import RecordPaymentModal from '../payments/RecordPaymentModal.svelte';
   import {
@@ -10,12 +10,14 @@
     createObligation,
     extendClient,
     getBusinessProfile,
+    listCatalogServices,
     listObligations,
     recordPayment,
     setClientStatus,
     unblockClient,
     updateClient,
     type BusinessProfile,
+    type CatalogService,
     type Client,
     type ClientInput,
     type ExtendClientInput,
@@ -36,6 +38,7 @@
   let obligations = $state<Obligation[]>([]);
   let openObligationsState = $state<Obligation[]>([]);
   let openObligationsTotal = $state(0);
+  let catalogServices = $state<CatalogService[]>([]);
   let business = $state<BusinessProfile | null>(null);
   let loading = $state(true);
   let error = $state('');
@@ -67,16 +70,18 @@
     loading = true;
     error = '';
     try {
-      const [obPage, openPage, profile] = await Promise.all([
+      const [obPage, openPage, profile, services] = await Promise.all([
         listObligations('all', clientId, 100, 0),
         listObligations('open', clientId, 100, 0),
-        getBusinessProfile()
+        getBusinessProfile(),
+        listCatalogServices('active')
       ]);
       if (clientId !== client.id) return;
       obligations = obPage.items;
       openObligationsState = openPage.items;
       openObligationsTotal = openPage.total;
       business = profile;
+      catalogServices = services;
     } catch (err) {
       if (clientId !== client.id) return;
       error = err instanceof Error ? err.message : 'Unable to load client details.';
@@ -125,7 +130,7 @@
     }
   }
 
-  async function handleAddClientPayment(payload: AddClientPaymentPayload) {
+  async function handleAddClientPayment(payload: AddPaymentPayload) {
     submitting = true;
     modalError = '';
     let created: Obligation | null = null;
@@ -231,20 +236,20 @@
   <div class="flex flex-wrap items-center justify-between gap-3">
     <button type="button" class="btn btn-xs btn-ghost pv-muted" onclick={onBack}>← All clients</button>
     <div class="flex flex-wrap gap-2">
-      <button type="button" class="btn btn-xs btn-outline" onclick={() => { modalError = ''; showEditClient = true; }}>Edit client</button>
+      <button type="button" class="btn btn-xs h-8 min-h-0 justify-center whitespace-nowrap rounded-md border pv-divider bg-base-200 px-2.5 text-xs font-medium text-base-content hover:bg-base-300" onclick={() => { modalError = ''; showEditClient = true; }}>Edit client</button>
       {#if client.status === 'active'}
-        <button type="button" class="btn btn-xs btn-primary" onclick={() => { modalError = ''; showAddPaymentModal = true; }}>Add payment</button>
+        <button type="button" class="btn btn-xs h-8 min-h-0 justify-center whitespace-nowrap rounded-md border pv-divider bg-base-200 px-2.5 text-xs font-medium text-base-content hover:bg-base-300" onclick={() => { modalError = ''; showAddPaymentModal = true; }}>Add payment</button>
       {/if}
       {#if client.isBlocked}
-        <button type="button" class="btn btn-xs btn-outline" onclick={() => { modalError = ''; showExtendModal = true; }}>Extend</button>
-        <button type="button" class="btn btn-xs btn-error" onclick={() => { modalError = ''; showUnblockModal = true; }}>Unblock client</button>
+        <button type="button" class="btn btn-xs h-8 min-h-0 justify-center whitespace-nowrap rounded-md border pv-divider bg-base-200 px-2.5 text-xs font-medium text-base-content hover:bg-base-300" onclick={() => { modalError = ''; showExtendModal = true; }}>Extend</button>
+        <button type="button" class="btn btn-xs btn-error h-8 min-h-0 justify-center whitespace-nowrap rounded-md border border-error px-2.5 text-xs font-medium" onclick={() => { modalError = ''; showUnblockModal = true; }}>Unblock client</button>
       {:else if canBlockClient}
-        <button type="button" class="btn btn-xs btn-outline btn-error" onclick={() => { modalError = ''; blockReason = ''; showBlockConfirm = true; }}>Block client</button>
+        <button type="button" class="btn btn-xs h-8 min-h-0 justify-center whitespace-nowrap rounded-md border border-error/40 bg-error/10 px-2.5 text-xs font-medium text-error hover:bg-error/20" onclick={() => { modalError = ''; blockReason = ''; showBlockConfirm = true; }}>Block client</button>
       {/if}
       {#if client.status === 'active'}
-        <button type="button" class="btn btn-xs btn-ghost" onclick={() => (showArchiveConfirm = true)}>Archive client</button>
+        <button type="button" class="btn btn-xs btn-ghost h-8 min-h-0" onclick={() => (showArchiveConfirm = true)}>Archive client</button>
       {:else}
-        <button type="button" class="btn btn-xs btn-ghost" onclick={handleToggleClientStatus} disabled={submitting}>Reactivate client</button>
+        <button type="button" class="btn btn-xs btn-ghost h-8 min-h-0" onclick={handleToggleClientStatus} disabled={submitting}>Reactivate client</button>
       {/if}
     </div>
   </div>
@@ -319,11 +324,26 @@
                 {/if}
                 <p class="pv-muted tabular-nums">Due {formatDate(item.dueDate)}</p>
               </div>
-              <div class="flex items-center gap-2">
+              <div class="flex flex-wrap items-center gap-2">
                 <span class="font-semibold tabular-nums text-sm">{formatINR(item.outstandingPaise)}</span>
                 {#if item.status === 'pending' || item.status === 'partial'}
-                  <button type="button" class="btn btn-xs btn-ghost text-success" onclick={() => (remindingObligation = item)}>Remind (QR)</button>
-                  <button type="button" class="btn btn-xs btn-primary" onclick={() => (payingObligation = item)}>Mark paid</button>
+                  <button
+                    type="button"
+                    class="btn btn-xs h-8 min-h-0 justify-center whitespace-nowrap rounded-md border border-primary/40 bg-primary/10 px-2.5 text-xs font-medium text-primary hover:bg-primary/20"
+                    onclick={() => {
+                      modalError = '';
+                      payingObligation = item;
+                    }}
+                  >
+                    Mark paid
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-xs h-8 min-h-0 justify-center whitespace-nowrap rounded-md border border-success/35 bg-success/10 px-2.5 text-xs font-medium text-success hover:bg-success/20"
+                    onclick={() => (remindingObligation = item)}
+                  >
+                    Remind
+                  </button>
                 {/if}
               </div>
             </div>
@@ -339,8 +359,9 @@
 {/if}
 
 {#if showAddPaymentModal}
-  <AddClientPaymentModal
-    {client}
+  <AddPaymentModal
+    lockedClient={client}
+    {catalogServices}
     {submitting}
     serverError={modalError}
     onSave={handleAddClientPayment}

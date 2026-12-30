@@ -1,7 +1,9 @@
 import type { MiddlewareHandler } from 'hono';
 import type { AppEnv } from '../env';
 import {
+  DEV_BYPASS_USER,
   isAuthConfigured,
+  isDevAuthBypassEnabled,
   parseAllowedEmails,
   parseCookieHeader,
   SESSION_COOKIE_NAME,
@@ -19,6 +21,11 @@ const PUBLIC_API_PATHS = new Set([
 
 export const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
   if (PUBLIC_API_PATHS.has(c.req.path) || c.req.method === 'OPTIONS') {
+    await next();
+    return;
+  }
+  if (isDevAuthBypassEnabled(c.env, c.req.url)) {
+    c.set('authUser', DEV_BYPASS_USER);
     await next();
     return;
   }
